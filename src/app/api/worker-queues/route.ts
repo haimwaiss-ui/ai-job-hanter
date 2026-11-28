@@ -85,6 +85,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized", code: "UNAUTHORIZED" }, { status: 401 });
   }
 
+  // Fail with a useful 409 before touching Redis or consuming quota when this
+  // account has not completed the separate worker-session provisioning flow.
+  const { data: workerSession, error: workerSessionError } = await supabase
+    .from("worker_sessions")
+    .select("token_vault_ref")
+    .eq("user_id", authData.user.id)
+    .is("revoked_at", null)
+    .not("provisioned_at", "is", null)
+    .maybeSingle();
+  if (workerSessionError || !workerSession?.token_vault_ref) {
+    return NextResponse.json(
+      { error: "Background processing is not connected for this account", code: "WORKER_SESSION_NOT_PROVISIONED" },
+      { status: 409, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   // The database derives user_id from auth.uid(); the client can choose only
   // one of the three whitelisted queue names, never a quota or tenant ID.
   const { data: rateLimitData, error: rateLimitError } = await supabase.rpc(
