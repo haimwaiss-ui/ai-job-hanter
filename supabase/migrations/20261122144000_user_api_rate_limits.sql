@@ -72,14 +72,20 @@ begin
   returning request_count, window_started_at
     into v_request_count, v_window_started_at;
 
+  -- Concurrent first requests can reach the conflict handler with a v_now
+  -- sampled just before the transaction that inserted the row. Clamp the
+  -- response to the configured window so it always satisfies the API schema.
   return query
     select
       v_request_count <= v_limit,
-      greatest(
-        1,
-        ceil(extract(epoch from (
-          v_window_started_at + make_interval(secs => v_window_seconds) - v_now
-        )))::integer
+      least(
+        v_window_seconds,
+        greatest(
+          1,
+          ceil(extract(epoch from (
+            v_window_started_at + make_interval(secs => v_window_seconds) - v_now
+          )))::integer
+        )
       );
 end;
 $function$;
