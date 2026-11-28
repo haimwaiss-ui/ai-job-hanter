@@ -3,11 +3,19 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database.types";
 import { parseUserApiRateLimitResult } from "@/lib/http/user-api-rate-limit";
 
-type Bucket = "job_scan" | "gmail_scan";
+type Bucket =
+  | "job_scan"
+  | "gmail_scan"
+  | "worker_scrape"
+  | "worker_ai"
+  | "worker_submission";
 
 const limits: Record<Bucket, number> = {
   job_scan: 3,
   gmail_scan: 2,
+  worker_scrape: 2,
+  worker_ai: 10,
+  worker_submission: 3,
 };
 
 const supabaseUrl = process.env.SUPABASE_URL ?? process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
@@ -102,6 +110,37 @@ describe.skipIf(!enabled)("per-user API rate-limit integration", () => {
     expect(tenantAResults.filter((result) => result.allowed)).toHaveLength(limits.job_scan - 1);
     expect(tenantAResults.filter((result) => !result.allowed)).toHaveLength(1);
     expect(tenantAResults.find((result) => !result.allowed)?.retry_after_seconds).toBeGreaterThan(0);
+    expect(tenantBResult.allowed).toBe(true);
+  }, 75_000);
+
+  it.each(["worker_scrape", "worker_ai", "worker_submission"] as const)(
+    "enforces the %s quota under concurrent queue requests",
+    async (bucket) => {
+      await primeFreshWindow(clientA, bucket);
+      const results = await Promise.all(
+        Array.from({ length: limits[bucket] }, () => consume(clientA, bucket)),
+      );
+
+      expect(results.filter((result) => result.allowed)).toHaveLength(limits[bucket] - 1);
+      expect(results.filter((result) => !result.allowed)).toHaveLength(1);
+      expect(results.find((result) => !result.allowed)?.retry_after_seconds).toBeGreaterThan(0);
+    },
+    75_000,
+  );
+
+  it("keeps worker queue quotas isolated between tenants", async () => {
+    await Promise.all([
+      primeFreshWindow(clientA, "worker_scrape"),
+      primeFreshWindow(clientB, "worker_scrape"),
+    ]);
+
+    const [tenantAResults, tenantBResult] = await Promise.all([
+      Promise.all(Array.from({ length: limits.worker_scrape }, () => consume(clientA, "worker_scrape"))),
+      consume(clientB, "worker_scrape"),
+    ]);
+
+    expect(tenantAResults.filter((result) => result.allowed)).toHaveLength(limits.worker_scrape - 1);
+    expect(tenantAResults.filter((result) => !result.allowed)).toHaveLength(1);
     expect(tenantBResult.allowed).toBe(true);
   }, 75_000);
 
