@@ -1,19 +1,24 @@
 # Authenticated API rate limits
 
-The job discovery and Gmail import endpoints use the
-`public.consume_user_api_rate_limit(text)` RPC before calling external providers.
+The job discovery, Gmail import, and BullMQ queue-ingress endpoints use the
+`public.consume_user_api_rate_limit(text)` RPC before calling external
+providers or accepting background work.
 
 | Bucket | Limit | Window |
 | --- | ---: | ---: |
 | `job_scan` | 3 requests | 60 seconds |
 | `gmail_scan` | 2 requests | 60 seconds |
+| `worker_scrape` | 2 requests | 60 seconds |
+| `worker_ai` | 10 requests | 60 seconds |
+| `worker_submission` | 3 requests | 60 seconds |
 
 These are fixed-window quotas. The quota and window are constants inside the
 database function. The caller supplies only a whitelisted bucket name; it
 cannot submit a user ID, increase a quota, or shorten a window. The function
 derives the tenant from `auth.uid()` and performs an atomic upsert into
 `private.user_api_rate_limits`. The stored request count saturates at
-`limit + 1`, so repeated rejected requests do not grow the counter indefinitely.
+`limit + 1`, so repeated rejected requests do not grow the counter
+indefinitely.
 
 The counter table has RLS enabled and no browser or service-role table grants.
 Only authenticated users can execute the RPC. The API routes fail closed with
@@ -29,9 +34,10 @@ npm run typecheck
 npm run test:unit
 ```
 
-The unit tests validate the RPC response parser. Static SQL tests assert
-`auth.uid()` tenant binding, fixed quotas, a pinned `SECURITY DEFINER`
-search path, restricted table grants, and the bounded counter.
+The unit tests validate the RPC response parser, queue-to-bucket mapping, and
+static SQL invariants: `auth.uid()` tenant binding, fixed quotas, a pinned
+`SECURITY DEFINER` search path, restricted table grants, and the bounded
+counter.
 
 ## Two-tenant concurrency integration test
 
@@ -53,10 +59,10 @@ npm run test:integration
 
 The integration suite refuses to run when the configured project ref is the
 connected Production project. It verifies that concurrent requests cannot
-exceed the per-user quota, that a second tenant has an independent counter,
-that the Gmail bucket has its own quota, and that anonymous RPC execution is
-denied. It waits for an existing fixed window to expire when necessary, so use
-dedicated test accounts and allow up to 75 seconds per concurrency test.
+exceed each per-user quota, that a second tenant has an independent counter,
+and that anonymous RPC execution is denied. It waits for an existing fixed
+window to expire when necessary, so use dedicated test accounts and allow up
+to 75 seconds per concurrency test.
 
 These controls are per authenticated user. They do not replace an edge/CDN
 IP-level abuse limit, bot detection, provider budget alerts, or global spend
