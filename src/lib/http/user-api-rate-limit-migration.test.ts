@@ -21,6 +21,7 @@ describe("user API rate-limit migration security", () => {
     expect(migration).toMatch(/when 'gmail_scan' then\s+v_limit := 2;\s+v_window_seconds := 60/i);
     expect(migration).toMatch(/on conflict \(user_id, bucket\) do update/i);
     expect(migration).toMatch(/least\(limits\.request_count \+ 1, v_limit \+ 1\)/i);
+    expect(migration).toMatch(/least\(\s*v_window_seconds,\s*greatest\(\s*1,/i);
     expect(migration).toMatch(/grant execute on function public\.consume_user_api_rate_limit\(text\)\s+to authenticated/i);
     expect(migration).not.toMatch(/grant execute on function public\.consume_user_api_rate_limit\(text\)\s+to [^;]*service_role/i);
   });
