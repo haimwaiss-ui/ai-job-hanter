@@ -1,0 +1,60 @@
+name: Rate-limit integration
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "supabase/migrations/**"
+      - "src/app/api/jobs/scan/route.ts"
+      - "src/app/api/gmail/scan/route.ts"
+      - "src/lib/http/user-api-rate-limit*"
+      - "tests/integration/api-rate-limits.integration.test.ts"
+      - "scripts/prepare-rate-limit-integration.mjs"
+      - ".github/workflows/rate-limit-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rate-limit-integration-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Local Supabase tenant-isolation tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install application dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Initialize ephemeral local Supabase configuration
+        run: supabase init --force
+
+      - name: Start local Supabase and apply migrations
+        run: supabase start -x studio,imgproxy,edge-runtime,logflare,vector
+
+      - name: Create two isolated local test users
+        run: node scripts/prepare-rate-limit-integration.mjs
+
+      - name: Run rate-limit integration tests
+        run: npx vitest run tests/integration/api-rate-limits.integration.test.ts --reporter=verbose
+
+      - name: Stop local Supabase and remove ephemeral volumes
+        if: always()
+        run: supabase stop --no-backup
+        continue-on-error: true
