@@ -5,6 +5,7 @@ import type { Database, Json } from "@/lib/supabase/database.types";
 import type { ScraperQueuePayload, AiProcessingQueuePayload, SubmissionQueuePayload } from "@/lib/queues/contracts";
 import type { WorkerHandlerContext, WorkerHandlers } from "@/lib/workers/runtime";
 import { PermanentWorkerError } from "@/lib/workers/runtime";
+import { fetchPublicAtsJobs } from "@/lib/jobs/ats-feeds";
 import {
   JOB_SEARCH_GROUPS,
   normalizeJobUrl,
@@ -158,53 +159,47 @@ async function scrapeJobs(
     throw error;
   }
 
-  const candidates = result.results.flatMap((item) => {
-    const url = normalizeJobUrl(item.url);
-    return url ? [{ item, url }] : [];
-  });
+  const atsJobs = await fetchPublicAtsJobs(result.results.map((item) => item.url), context.signal, dependencies.fetcher);
+  const candidates = [
+    ...result.results.flatMap((item) => {
+      const url = normalizeJobUrl(item.url);
+      return url ? [{ url, title: item.title, description: item.content ?? null,
+        company: new URL(url).hostname.replace(/^www\\./, ""), location: profile?.location ?? "ישראל",
+        applicationUrl: url, publishedAt: item.published_date ?? null, provider: "tavily" as const,
+        employmentType: null as string | null, remote: null as boolean | null, score: item.score ?? null }] : [];
+    }),
+    ...atsJobs.flatMap((job) => {
+      const url = normalizeJobUrl(job.sourceUrl);
+      return url ? [{ url, title: job.title, description: job.description, company: job.company,
+        location: job.location ?? profile?.location ?? "ישראל", applicationUrl: job.applicationUrl,
+        publishedAt: job.publishedAt, provider: job.provider, employmentType: job.employmentType,
+        remote: job.remote, score: null as number | null }] : [];
+    }),
+  ];
   const unique = new Map<string, (typeof candidates)[number]>();
-  for (const candidate of candidates) {
-    const previous = unique.get(candidate.url);
-    if (!previous || (candidate.item.score ?? 0) > (previous.item.score ?? 0)) {
-      unique.set(candidate.url, candidate);
-    }
+  for (const item of candidates) {
+    const previous = unique.get(item.url);
+    if (!previous || (item.provider !== "tavily" && previous.provider === "tavily") ||
+        ((item.score ?? 0) > (previous.score ?? 0))) unique.set(item.url, item);
   }
-
   const urls = [...unique.keys()];
-  if (urls.length === 0) return;
-
-  const { data: existing, error: existingError } = await context.supabase
-    .from("jobs")
-    .select("source_url")
-    .eq("user_id", context.userId)
-    .in("source_url", urls);
+  if (!urls.length) return;
+  const { data: existing, error: existingError } = await context.supabase.from("jobs")
+    .select("source_url").eq("user_id", context.userId).in("source_url", urls);
   if (existingError) throw new Error("Unable to check tenant job duplicates");
-
   const known = new Set((existing ?? []).map((item) => item.source_url));
-  const fresh = [...unique.values()].filter((entry) => !known.has(entry.url));
-  if (fresh.length === 0) return;
-
-  const rows = fresh.map(({ item, url }) => ({
-    user_id: context.userId,
-    source: "web_search",
-    source_url: url,
-    application_url: url,
-    company_name: new URL(url).hostname.replace(/^www\./, ""),
-    title: item.title.slice(0, 180),
-    description: (item.content ?? "").slice(0, 5000),
-    location: profile?.location ?? "ישראל",
-    raw_metadata: {
-      search_provider: "tavily",
-      source: payload.source,
-      source_group: group.id,
-      relevance_score: item.score ?? null,
-      published_date: item.published_date ?? null,
-      search_profile_version: payload.searchProfileVersion,
-      run_key: payload.runKey,
-    } as Json,
+  const fresh = [...unique.values()].filter((item) => !known.has(item.url));
+  if (!fresh.length) return;
+  const rows = fresh.map((item) => ({
+    user_id: context.userId, source: "web_search", source_url: item.url,
+    application_url: item.applicationUrl, company_name: item.company.slice(0, 200),
+    title: item.title.slice(0, 180), description: (item.description ?? "").slice(0, 5000),
+    location: item.location,
+    raw_metadata: { search_provider: item.provider, source: payload.source,
+      search_profile_version: payload.searchProfileVersion, run_key: payload.runKey,
+      published_date: item.publishedAt, employment_type: item.employmentType, remote: item.remote } as Json,
     scraped_at: new Date().toISOString(),
   }));
-
   const { error: insertError } = await context.supabase.from("jobs").insert(rows);
   if (insertError) throw new Error("Unable to save tenant-scoped job results");
 }
