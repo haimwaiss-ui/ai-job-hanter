@@ -90,3 +90,12 @@ Run database integration tests only against an isolated Supabase project with tw
 ### Tenant RLS integration test
 
 `tests/integration/worker-rls.integration.test.ts` requires an isolated Supabase test project, an explicit matching `SUPABASE_TEST_PROJECT_ID`, and two distinct valid user access tokens in `TEST_USER_A_ACCESS_TOKEN` and `TEST_USER_B_ACCESS_TOKEN`. It refuses to run against the connected Production project ref. It uploads a temporary PDF under user A, confirms user B cannot read, update, delete, or download the resume row/object, and cleans up through the owner's JWT. The live database's composite application/job and application/resume foreign keys were separately verified to include `user_id`. The integration test is intentionally excluded from the default unit-test command and must never be pointed at Production.
+
+
+## Hybrid job discovery
+
+The scraper now combines Tavily discovery with direct public ATS feeds. Tavily remains the discovery/index layer for Israeli job boards, publicly indexed LinkedIn/Facebook/X pages and the wider web. If a result points to a supported ATS board, the worker calls that ATS vendor's public JSON feed to obtain structured postings.
+
+Supported feeds: Greenhouse (`boards-api.greenhouse.io`), Lever (`api.lever.co`) and Ashby (`api.ashbyhq.com`). The worker recognizes only exact HTTPS career-board hosts, extracts a constrained board slug, constructs requests against fixed vendor API hosts, caps each scan at six distinct boards, applies a 9-second timeout, rejects redirects, validates responses with Zod and normalizes application URLs. It never fetches arbitrary search-result URLs.
+
+This is a hybrid search/index plus employer-feed approach, not unrestricted crawling. Public feeds are company-specific and require a discovered board slug. Private/login-only pages and groups are not accessed; LinkedIn and Facebook are covered only through public indexed results. No proxy evasion, login automation or CAPTCHA solving is used.
