@@ -83,7 +83,7 @@ async function main() {
   const tokens = {};
   for (const label of ["A", "B"]) {
     const email = `rate-limit-${label.toLowerCase()}-${randomUUID()}@example.com`;
-    const password = `${randomUUID()}Aa1!${randomUUID()}`;
+    const password = `${randomUUID()}Aa1!${randomUUID().slice(0, 12)}`;
 
     stage = `create_local_user_${label}`;
     const { error: createError } = await admin.auth.admin.createUser({
