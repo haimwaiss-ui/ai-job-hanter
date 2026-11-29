@@ -5,6 +5,7 @@ import { createClient } from "@supabase/supabase-js";
 
 let stage = "read_local_environment";
 let failureCode = "unknown";
+let failureDetail = "unknown";
 
 function parseEnvOutput(output) {
   const values = {};
@@ -33,6 +34,17 @@ function safeErrorCode(error) {
     return `http_${error.status}`;
   }
   return "unknown";
+}
+
+function safeErrorMessage(error) {
+  if (!error || typeof error !== "object" || !("message" in error) ||
+      typeof error.message !== "string") return "unknown";
+  return error.message
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+    .replace(/sb_(?:publishable|secret)_[A-Za-z0-9_-]+/g, "[api-key]")
+    .replace(/eyJ[A-Za-z0-9._-]+/g, "[token]")
+    .replace(/password[=:]\s*\S+/gi, "password=[redacted]")
+    .slice(0, 160) || "unknown";
 }
 
 async function main() {
@@ -78,10 +90,10 @@ async function main() {
       email,
       password,
       email_confirm: true,
-      user_metadata: { full_name: `Rate limit integration ${label}` },
     });
     if (createError) {
       failureCode = safeErrorCode(createError);
+      failureDetail = safeErrorMessage(createError);
       throw new Error("Unable to create a local integration user");
     }
 
@@ -92,6 +104,7 @@ async function main() {
     });
     if (signInError || !data.session?.access_token) {
       failureCode = safeErrorCode(signInError);
+      failureDetail = safeErrorMessage(signInError);
       throw new Error("Unable to authenticate a local integration user");
     }
     tokens[label] = data.session.access_token;
@@ -111,7 +124,8 @@ async function main() {
 
 main().catch((error) => {
   if (failureCode === "unknown") failureCode = safeErrorCode(error);
+  if (failureDetail === "unknown") failureDetail = safeErrorMessage(error);
   // Never print local service-role keys or test-user access tokens.
-  console.error(`Local rate-limit integration setup failed at ${stage} (${failureCode})`);
+  console.error(`Local rate-limit integration setup failed at ${stage} (${failureCode}): ${failureDetail}`);
   process.exitCode = 1;
 });
