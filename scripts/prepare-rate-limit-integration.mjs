@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
 let stage = "read_local_environment";
+let failureCode = "unknown";
 
 function parseEnvOutput(output) {
   const values = {};
@@ -20,6 +21,18 @@ function parseEnvOutput(output) {
     values[match[1]] = value;
   }
   return values;
+}
+
+function safeErrorCode(error) {
+  if (!error || typeof error !== "object") return "unknown";
+  if ("code" in error && typeof error.code === "string" &&
+      /^[a-z0-9_-]{1,64}$/i.test(error.code)) {
+    return error.code;
+  }
+  if ("status" in error && Number.isInteger(error.status)) {
+    return `http_${error.status}`;
+  }
+  return "unknown";
 }
 
 async function main() {
@@ -67,7 +80,10 @@ async function main() {
       email_confirm: true,
       user_metadata: { full_name: `Rate limit integration ${label}` },
     });
-    if (createError) throw new Error("Unable to create a local integration user");
+    if (createError) {
+      failureCode = safeErrorCode(createError);
+      throw new Error("Unable to create a local integration user");
+    }
 
     stage = `sign_in_local_user_${label}`;
     const { data, error: signInError } = await publicClient.auth.signInWithPassword({
@@ -75,6 +91,7 @@ async function main() {
       password,
     });
     if (signInError || !data.session?.access_token) {
+      failureCode = safeErrorCode(signInError);
       throw new Error("Unable to authenticate a local integration user");
     }
     tokens[label] = data.session.access_token;
@@ -92,8 +109,9 @@ async function main() {
   ].join("\n"), { mode: 0o600 });
 }
 
-main().catch(() => {
+main().catch((error) => {
+  if (failureCode === "unknown") failureCode = safeErrorCode(error);
   // Never print local service-role keys or test-user access tokens.
-  console.error(`Local rate-limit integration setup failed at ${stage}`);
+  console.error(`Local rate-limit integration setup failed at ${stage} (${failureCode})`);
   process.exitCode = 1;
 });
