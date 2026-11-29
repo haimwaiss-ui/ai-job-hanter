@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
+let stage = "read_local_environment";
+
 function parseEnvOutput(output) {
   const values = {};
   for (const line of output.split(/\r?\n/)) {
@@ -28,14 +30,20 @@ async function main() {
     execFileSync("supabase", ["status", "-o", "env"], { encoding: "utf8" }),
   );
   const url = local.API_URL;
-  const anonKey = local.ANON_KEY;
-  const serviceRoleKey = local.SERVICE_ROLE_KEY;
+  // Support both legacy local JWT keys and the current publishable/secret key names.
+  const anonKey = local.ANON_KEY ?? local.PUBLISHABLE_KEY;
+  const serviceRoleKey = local.SERVICE_ROLE_KEY ?? local.SECRET_KEY;
 
+  stage = "validate_local_credentials";
   if (!url || !anonKey || !serviceRoleKey) {
     throw new Error("Local Supabase did not expose the required test credentials");
   }
 
-  const projectLabel = new URL(url).hostname.split(".")[0];
+  const hostname = new URL(url).hostname;
+  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
+    throw new Error("Refusing to create integration users outside loopback Supabase");
+  }
+  const projectLabel = hostname.split(".")[0];
   if (!projectLabel || projectLabel === "lyroizvcfonhgdsibvqv") {
     throw new Error("Refusing to create integration users outside local Supabase");
   }
@@ -52,6 +60,7 @@ async function main() {
     const email = `rate-limit-${label.toLowerCase()}-${randomUUID()}@example.test`;
     const password = `${randomUUID()}Aa1!${randomUUID()}`;
 
+    stage = `create_local_user_${label}`;
     const { error: createError } = await admin.auth.admin.createUser({
       email,
       password,
@@ -60,6 +69,7 @@ async function main() {
     });
     if (createError) throw new Error("Unable to create a local integration user");
 
+    stage = `sign_in_local_user_${label}`;
     const { data, error: signInError } = await publicClient.auth.signInWithPassword({
       email,
       password,
@@ -71,6 +81,7 @@ async function main() {
     await publicClient.auth.signOut({ scope: "local" });
   }
 
+  stage = "write_github_environment";
   appendFileSync(githubEnv, [
     `SUPABASE_URL=${url}`,
     `SUPABASE_ANON_KEY=${anonKey}`,
@@ -83,6 +94,6 @@ async function main() {
 
 main().catch(() => {
   // Never print local service-role keys or test-user access tokens.
-  console.error("Local rate-limit integration setup failed");
+  console.error(`Local rate-limit integration setup failed at ${stage}`);
   process.exitCode = 1;
 });
