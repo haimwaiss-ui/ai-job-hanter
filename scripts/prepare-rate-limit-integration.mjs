@@ -70,7 +70,7 @@ async function main() {
 
   const tokens = {};
   for (const label of ["A", "B"]) {
-    const email = `rate-limit-${label.toLowerCase()}-${randomUUID()}@example.test`;
+    const email = `rate-limit-${label.toLowerCase()}-${randomUUID()}@example.com`;
     const password = `${randomUUID()}Aa1!${randomUUID()}`;
 
     stage = `create_local_user_${label}`;
