@@ -21,7 +21,7 @@ export const JOB_SEARCH_GROUPS: JobSearchGroup[] = [
     includeDomains: [
       "alljobs.co.il", "drushim.co.il", "jobmaster.co.il", "jobnet.co.il",
       "jobinfo.co.il", "jobkarov.com", "comeet.com", "jobs.lever.co",
-      "boards.greenhouse.io", "jobs.workable.com",
+      "boards.greenhouse.io", "jobs.workable.com", "jobs.ashbyhq.com", "apply.workable.com",
     ],
   },
   {
