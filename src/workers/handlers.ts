@@ -86,7 +86,7 @@ const JOB_BOARD_DOMAINS = [
   "jobnet.co.il", "jobinfo.co.il", "jobkarov.com",
 ];
 const CAREER_DOMAINS = [
-  "comeet.com", "jobs.lever.co", "boards.greenhouse.io", "jobs.workable.com",
+  "comeet.com", "jobs.lever.co", "boards.greenhouse.io", "jobs.workable.com", "jobs.ashbyhq.com", "apply.workable.com",
 ];
 
 export function workerSearchGroupForSource(
