@@ -181,7 +181,7 @@ async function scrapeJobs(
     error.code = "JOB_SEARCH_PROVIDERS_FAILED";
     throw error;
   }
-  if (tavilyError !== undefined && tavilyResults.length === 0 && apifyJobs.length === 0 && !apifySource) {
+  if (tavilyError !== undefined && tavilyResults.length === 0 && apifyJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError))) {
     const code = providerErrorCode("TAVILY", tavilyError);
     if (tavilyError === 400 || tavilyError === 401 || tavilyError === 403) {
       throw new PermanentWorkerError(code, "The job search provider rejected the request.");
