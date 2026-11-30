@@ -36,6 +36,7 @@ The process waits for all BullMQ workers to become ready before opening the heal
 - `AWS_REGION`
 - `TOKEN_VAULT_SECRET_PREFIX`
 - `TAVILY_API_KEY` (required for Tavily web and Israeli job-board discovery)\n- `APIFY_API_TOKEN` (optional; enables direct public LinkedIn Jobs, Facebook public-post, and X public-post Actors; keep only on the dedicated worker host)
+- `APIFY_SOCIAL_ENABLED=true` (explicit opt-in for the paid Apify calls from the manual scan API; each Actor run is capped at $0.25, so a full three-source scan can spend up to $0.75)
 - `JOBSPY_ENABLED=true` (optional; enables the free open-source JobSpy Python adapter for LinkedIn, Indeed and Bayt; requires Python 3.10+ and `pip install -r requirements-jobspy.txt` on the dedicated worker host)
 - `JOBSPY_PYTHON` (optional; Python executable path, defaults to `python3`)
 - `OPENAI_API_KEY` and optionally `OPENAI_MODEL`
@@ -131,3 +132,10 @@ The worker can optionally run the open-source JobSpy library alongside Tavily an
 JobSpy is used for `linkedin`, `alljobs` and `company_careers` queue sources. It does not provide Facebook or X search. Those sources continue using public Tavily-indexed results and the optional Apify Actors. Do not treat the absence of Facebook/X results as a scraper error.
 
 FreeHire's unauthenticated API is restricted to personal and non-commercial use in its published terms; do not embed that free tier in this multi-user product without obtaining an appropriate commercial licence. See https://freehire.me/docs/api.
+
+
+## MVP manual scan flow
+
+The authenticated `POST /api/jobs/scan` endpoint now combines the five Tavily search groups, public Greenhouse/Lever/Ashby feeds discovered from result URLs, optional JobSpy (when `JOBSPY_ENABLED=true` and Python is available in the Node runtime), and optional Apify social Actors. Apify manual-scan calls require both `APIFY_API_TOKEN` and the explicit `APIFY_SOCIAL_ENABLED=true` opt-in; three Actors can incur up to $0.75 per scan at the configured per-run ceiling. Results are normalized, deduplicated by URL per authenticated user, stored under that user's RLS context, and include `raw_metadata.search_provider` for UI source labels.
+
+The UI scan action refreshes and displays the source label for each saved result. The endpoint has a 60-second maximum duration and runs providers concurrently. JobSpy is best-effort: a missing Python executable or package does not prevent Tavily, ATS, or Apify results from being saved. For reliable JobSpy coverage in production, install Python and `requirements-jobspy.txt` on the dedicated worker host and keep the background worker enabled. Never expose `APIFY_API_TOKEN` or other provider secrets to browser variables.
