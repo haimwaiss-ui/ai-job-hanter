@@ -5,7 +5,9 @@ import type { Database, Json } from "@/lib/supabase/database.types";
 import type { ScraperQueuePayload, AiProcessingQueuePayload, SubmissionQueuePayload } from "@/lib/queues/contracts";
 import type { WorkerHandlerContext, WorkerHandlers } from "@/lib/workers/runtime";
 import { PermanentWorkerError } from "@/lib/workers/runtime";
-import { fetchPublicAtsJobs } from "@/lib/jobs/ats-feeds";\nimport { searchApifySocialJobs, type ApifySocialSource } from "@/lib/jobs/apify-social";
+import { fetchPublicAtsJobs } from "@/lib/jobs/ats-feeds";
+import { searchApifySocialJobs, type ApifySocialSource } from "@/lib/jobs/apify-social";
+import { searchJobSpyJobs } from "@/lib/jobs/jobspy";
 import {
   JOB_SEARCH_GROUPS,
   normalizeJobUrl,
@@ -75,7 +77,8 @@ export async function createTenantApplicationWithAiAnalysis(
 
 export interface WorkerHandlerDependencies {
   fetcher?: typeof fetch;
-  tavilyApiKey?: string;\n  apifyApiToken?: string;
+  tavilyApiKey?: string;
+  apifyApiToken?: string;
   openAiApiKey?: string;
   openAiModel?: string;
   submissionAdapterModule?: string;
@@ -127,7 +130,10 @@ async function scrapeJobs(
     payload.source === "linkedin" ? "linkedin" :
     payload.source === "facebook" ? "facebook" :
     payload.source === "public_feed" ? "x" : null;
-  if (!apiKey && !(apifyToken && apifySource)) {
+  const jobSpyEnabled = process.env.JOBSPY_ENABLED === "true";
+  const jobSpyEligible = payload.source === "linkedin" ||
+    payload.source === "alljobs" || payload.source === "company_careers";
+  if (!apiKey && !(apifyToken && apifySource) && !(jobSpyEnabled && jobSpyEligible)) {
     throw new PermanentWorkerError("JOB_SEARCH_NOT_CONFIGURED", "No search provider is configured for this source.");
   }
 
@@ -176,12 +182,25 @@ async function scrapeJobs(
     }
   }
 
-  if (tavilyError !== undefined && apifyError && tavilyResults.length === 0 && apifyJobs.length === 0) {
+  let jobSpyJobs: Awaited<ReturnType<typeof searchJobSpyJobs>> = [];
+  let jobSpyError: string | undefined;
+  if (jobSpyEnabled && jobSpyEligible) {
+    try {
+      jobSpyJobs = await searchJobSpyJobs(query, profile?.location ?? "Israel", context.signal);
+    } catch {
+      jobSpyError = "JOBSPY_SEARCH_FAILED";
+    }
+  }
+
+  if (tavilyError !== undefined && apifyError && tavilyResults.length === 0 &&
+      apifyJobs.length === 0 && jobSpyJobs.length === 0) {
     const error = new Error("All configured job search providers failed.") as Error & { code: string };
     error.code = "JOB_SEARCH_PROVIDERS_FAILED";
     throw error;
   }
-  if (tavilyError !== undefined && tavilyResults.length === 0 && apifyJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError))) {
+  if (tavilyError !== undefined && tavilyResults.length === 0 && apifyJobs.length === 0 &&
+      jobSpyJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError)) &&
+      (!jobSpyEnabled || !jobSpyEligible || Boolean(jobSpyError))) {
     const code = providerErrorCode("TAVILY", tavilyError);
     if (tavilyError === 400 || tavilyError === 401 || tavilyError === 403) {
       throw new PermanentWorkerError(code, "The job search provider rejected the request.");
@@ -190,8 +209,11 @@ async function scrapeJobs(
     error.code = code;
     throw error;
   }
-  if (!apiKey && apifyError && apifyJobs.length === 0) {
+  if (!apiKey && apifyError && apifyJobs.length === 0 && jobSpyJobs.length === 0) {
     throw new PermanentWorkerError("APIFY_SEARCH_FAILED", "The external social search provider failed.");
+  }
+  if (!apiKey && jobSpyError && jobSpyJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError))) {
+    throw new PermanentWorkerError("JOBSPY_SEARCH_FAILED", "The free job-board search provider failed.");
   }
 
   const atsJobs = await fetchPublicAtsJobs(tavilyResults.map((item) => item.url), context.signal, dependencies.fetcher);
@@ -209,6 +231,14 @@ async function scrapeJobs(
         location: job.location ?? profile?.location ?? "ישראל", applicationUrl: job.applicationUrl,
         publishedAt: job.publishedAt, provider: job.provider, employmentType: job.employmentType,
         remote: job.remote, score: null as number | null }] : [];
+    }),
+    ...jobSpyJobs.flatMap((job) => {
+      const url = normalizeJobUrl(job.sourceUrl);
+      const applicationUrl = normalizeJobUrl(job.applicationUrl);
+      return url && applicationUrl ? [{ url, title: job.title, description: job.description,
+        company: job.company, location: job.location ?? profile?.location ?? "ישראל",
+        applicationUrl, publishedAt: job.publishedAt, provider: job.provider,
+        employmentType: job.employmentType, remote: job.remote, score: null as number | null }] : [];
     }),
     ...apifyJobs.flatMap((job) => {
       const url = normalizeJobUrl(job.sourceUrl);
