@@ -114,7 +114,7 @@ export async function POST(request: Request) {
   ].filter(Boolean).join(" ").slice(0, 500);
 
   const tavilyKey = process.env.TAVILY_API_KEY;
-  const apifyToken = process.env.APIFY_API_TOKEN;
+  const apifyToken = process.env.APIFY_SOCIAL_ENABLED === "true" ? process.env.APIFY_API_TOKEN : undefined;
   const jobSpyEnabled = process.env.JOBSPY_ENABLED === "true";
   if (!tavilyKey && !apifyToken && !jobSpyEnabled) {
     return NextResponse.json({
@@ -281,7 +281,7 @@ export async function POST(request: Request) {
     };
     const providerStatus = {
       tavily: tavilyKey ? (tavilyFailed ? "partial" : "ok") : "not_configured",
-      apify: apifyToken ? (apifyFailed ? "partial" : "ok") : "not_configured",
+      apify: apifyToken ? (apifyFailed ? "partial" : "ok") : (process.env.APIFY_API_TOKEN ? "disabled" : "not_configured"),
       jobspy: jobSpyEnabled ? (jobSpyResult.status === "fulfilled" ? "ok" : "unavailable") : "not_configured",
     };
 
