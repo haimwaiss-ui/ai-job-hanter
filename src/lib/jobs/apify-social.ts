@@ -27,8 +27,11 @@ function safeUrl(value: string | null): string | null {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password) return null;
     const host = url.hostname.toLowerCase();
-    if (!["linkedin.com", "www.linkedin.com", "facebook.com", "www.facebook.com", "m.facebook.com",
-      "x.com", "www.x.com", "twitter.com", "www.twitter.com"].includes(host)) return null;
+    const allowed = host === "linkedin.com" || host.endsWith(".linkedin.com") ||
+      host === "facebook.com" || host.endsWith(".facebook.com") ||
+      host === "x.com" || host.endsWith(".x.com") ||
+      host === "twitter.com" || host.endsWith(".twitter.com");
+    if (!allowed) return null;
     return url.toString();
   } catch {
     return null;
