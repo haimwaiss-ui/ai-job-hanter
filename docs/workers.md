@@ -36,7 +36,7 @@ The process waits for all BullMQ workers to become ready before opening the heal
 - `AWS_REGION`
 - `TOKEN_VAULT_SECRET_PREFIX`
 - `TAVILY_API_KEY` (required for Tavily web and Israeli job-board discovery)\n- `APIFY_API_TOKEN` (optional; enables direct public LinkedIn Jobs, Facebook public-post, and X public-post Actors; keep only on the dedicated worker host)
-- `JOBSPY_ENABLED=true` (optional; enables the free open-source JobSpy Python adapter for LinkedIn, Indeed and Google Jobs; requires Python 3.10+ and `pip install -r requirements-jobspy.txt` on the dedicated worker host)
+- `JOBSPY_ENABLED=true` (optional; enables the free open-source JobSpy Python adapter for LinkedIn, Indeed and Bayt; requires Python 3.10+ and `pip install -r requirements-jobspy.txt` on the dedicated worker host)
 - `JOBSPY_PYTHON` (optional; Python executable path, defaults to `python3`)
 - `OPENAI_API_KEY` and optionally `OPENAI_MODEL`
 
@@ -126,7 +126,7 @@ Connect that URL as a remote MCP server in an MCP-compatible development agent a
 
 ## Free job-board discovery (JobSpy)
 
-The worker can optionally run the open-source JobSpy library alongside Tavily and Apify. Enable it with `JOBSPY_ENABLED=true` and install the pinned Python dependency from `requirements-jobspy.txt` on the dedicated worker host. The adapter searches LinkedIn, Indeed and Google Jobs, requests at most five results per board, disables description-page enrichment, applies a 35-second process timeout, and caps JSON output at 2 MiB. No proxy, login cookie or CAPTCHA bypass is configured. JobSpy is best-effort: if the Python runtime or an upstream board is unavailable, Tavily and Apify continue independently.
+The worker can optionally run the open-source JobSpy library alongside Tavily and Apify. Enable it with `JOBSPY_ENABLED=true` and install the pinned Python dependency from `requirements-jobspy.txt` on the dedicated worker host. The adapter searches LinkedIn, Indeed (Israel) and Bayt, requests at most five results per board, disables description-page enrichment, applies a 35-second process timeout, and caps JSON output at 2 MiB. No proxy, login cookie or CAPTCHA bypass is configured. Google Jobs is currently documented as unavailable in JobSpy, so it is not enabled. JobSpy is best-effort: if the Python runtime or an upstream board is unavailable, Tavily and Apify continue independently.
 
 JobSpy is used for `linkedin`, `alljobs` and `company_careers` queue sources. It does not provide Facebook or X search. Those sources continue using public Tavily-indexed results and the optional Apify Actors. Do not treat the absence of Facebook/X results as a scraper error.
 
