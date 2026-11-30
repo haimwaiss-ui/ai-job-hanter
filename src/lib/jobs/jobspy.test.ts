@@ -24,10 +24,10 @@ describe("JobSpy normalization", () => {
         application_url: "https://il.indeed.com/viewjob?jk=123",
       },
       {
-        site: "google",
+        site: "bayt",
         title: "Automation Engineer",
         company: "Robotics Ltd",
-        source_url: "https://www.google.com/search?q=jobs",
+        source_url: "https://www.bayt.com/en/israel/jobs/123",
         application_url: "https://robotics.example/jobs/1",
       },
     ]);
@@ -36,7 +36,7 @@ describe("JobSpy normalization", () => {
     expect(jobs.map((job) => job.provider)).toEqual([
       "jobspy_linkedin",
       "jobspy_indeed",
-      "jobspy_google",
+      "jobspy_bayt",
     ]);
     expect(jobs[0].location).toBe("Tel Aviv");
   });
