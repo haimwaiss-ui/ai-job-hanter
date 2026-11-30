@@ -102,7 +102,7 @@ export async function fetchRemoteOkJobs(
     if (terms.length && !terms.some((term) => text.includes(term))) return [];
     const published = job.data.date ? new Date(job.data.date) : null;
     return [{
-      provider: "remoteok",
+      provider: "remoteok" as const,
       title: job.data.position,
       company: job.data.company,
       location: job.data.location?.trim() || "Remote",
