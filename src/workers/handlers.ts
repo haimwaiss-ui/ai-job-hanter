@@ -221,7 +221,7 @@ async function scrapeJobs(
     ...tavilyResults.flatMap((item) => {
       const url = normalizeJobUrl(item.url);
       return url ? [{ url, title: item.title, description: item.content ?? null,
-        company: new URL(url).hostname.replace(/^www\\./, ""), location: profile?.location ?? "ישראל",
+        company: new URL(url).hostname.replace(/^www\./, ""), location: profile?.location ?? "ישראל",
         applicationUrl: url, publishedAt: item.published_date ?? null, provider: "tavily" as const,
         employmentType: null as string | null, remote: null as boolean | null, score: item.score ?? null }] : [];
     }),
