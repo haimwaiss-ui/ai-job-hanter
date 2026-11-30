@@ -41,7 +41,7 @@ function safeUrl(value: string | null): string | null {
 async function readJsonLimited(response: Response): Promise<unknown> {
   if (!response.body) return null;
   const length = response.headers.get("content-length");
-  if (length && /^\\d+$/.test(length) && Number(length) > MAX_DATASET_BYTES) {
+  if (length && /^\d+$/.test(length) && Number(length) > MAX_DATASET_BYTES) {
     await response.body.cancel().catch(() => undefined);
     throw new Error("APIFY_DATASET_TOO_LARGE");
   }
@@ -68,7 +68,19 @@ async function readJsonLimited(response: Response): Promise<unknown> {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
 }
 
-function safeApplicationUrl(value: string | null, fallback: string): string {\n  if (!value) return fallback;\n  try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password ? url.toString() : fallback; }\n  catch { return fallback; }\n}\n\nfunction actorInput(source: ApifySocialSource, query: string, location: string) {
+function safeApplicationUrl(value: string | null, fallback: string): string {
+  if (!value) return fallback;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password
+      ? url.toString()
+      : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function actorInput(source: ApifySocialSource, query: string, location: string) {
   switch (source) {
     case "linkedin":
       return {
