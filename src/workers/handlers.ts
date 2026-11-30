@@ -6,6 +6,8 @@ import type { ScraperQueuePayload, AiProcessingQueuePayload, SubmissionQueuePayl
 import type { WorkerHandlerContext, WorkerHandlers } from "@/lib/workers/runtime";
 import { PermanentWorkerError } from "@/lib/workers/runtime";
 import { fetchPublicAtsJobs } from "@/lib/jobs/ats-feeds";
+import { searchApifySocialJobs, type ApifySocialSource } from "@/lib/jobs/apify-social";
+import { searchJobSpyJobs } from "@/lib/jobs/jobspy";
 import {
   JOB_SEARCH_GROUPS,
   normalizeJobUrl,
@@ -76,6 +78,7 @@ export async function createTenantApplicationWithAiAnalysis(
 export interface WorkerHandlerDependencies {
   fetcher?: typeof fetch;
   tavilyApiKey?: string;
+  apifyApiToken?: string;
   openAiApiKey?: string;
   openAiModel?: string;
   submissionAdapterModule?: string;
@@ -122,8 +125,16 @@ async function scrapeJobs(
   dependencies: Required<Pick<WorkerHandlerDependencies, "fetcher">> & WorkerHandlerDependencies,
 ): Promise<void> {
   const apiKey = dependencies.tavilyApiKey ?? process.env.TAVILY_API_KEY;
-  if (!apiKey) {
-    throw new PermanentWorkerError("TAVILY_NOT_CONFIGURED", "The job search provider is not configured.");
+  const apifyToken = dependencies.apifyApiToken ?? process.env.APIFY_API_TOKEN;
+  const apifySource: ApifySocialSource | null =
+    payload.source === "linkedin" ? "linkedin" :
+    payload.source === "facebook" ? "facebook" :
+    payload.source === "public_feed" ? "x" : null;
+  const jobSpyEnabled = process.env.JOBSPY_ENABLED === "true";
+  const jobSpyEligible = payload.source === "linkedin" ||
+    payload.source === "alljobs" || payload.source === "company_careers";
+  if (!apiKey && !(apifyToken && apifySource) && !(jobSpyEnabled && jobSpyEligible)) {
+    throw new PermanentWorkerError("JOB_SEARCH_NOT_CONFIGURED", "No search provider is configured for this source.");
   }
 
   const { data: profile, error: profileError } = await context.supabase
@@ -147,24 +158,70 @@ async function scrapeJobs(
     profile?.location,
     "Israel",
   ].filter((value): value is string => typeof value === "string" && value.trim().length > 0);
+  const query = terms.join(" ").slice(0, 500);
   const group = workerSearchGroupForSource(payload.source);
-  const result = await searchTavilyGroup(apiKey, group, terms.join(" ").slice(0, 500), context.signal, dependencies.fetcher);
-  if (result.error !== undefined) {
-    const code = providerErrorCode("TAVILY", result.error);
-    if (result.error === 400 || result.error === 401 || result.error === 403) {
+
+  let tavilyResults: Awaited<ReturnType<typeof searchTavilyGroup>>["results"] = [];
+  let tavilyError: number | undefined;
+  if (apiKey) {
+    const result = await searchTavilyGroup(apiKey, group, query, context.signal, dependencies.fetcher);
+    tavilyResults = result.results;
+    tavilyError = result.error;
+  }
+
+  let apifyJobs: Awaited<ReturnType<typeof searchApifySocialJobs>> = [];
+  let apifyError: string | undefined;
+  if (apifyToken && apifySource) {
+    try {
+      apifyJobs = await searchApifySocialJobs(
+        apifyToken, apifySource, query, profile?.location ?? "Israel",
+        context.signal, dependencies.fetcher,
+      );
+    } catch (error) {
+      apifyError = error instanceof Error ? error.message.slice(0, 80) : "APIFY_UNKNOWN_ERROR";
+    }
+  }
+
+  let jobSpyJobs: Awaited<ReturnType<typeof searchJobSpyJobs>> = [];
+  let jobSpyError: string | undefined;
+  if (jobSpyEnabled && jobSpyEligible) {
+    try {
+      jobSpyJobs = await searchJobSpyJobs(query, profile?.location ?? "Israel", context.signal);
+    } catch {
+      jobSpyError = "JOBSPY_SEARCH_FAILED";
+    }
+  }
+
+  if (tavilyError !== undefined && apifyError && tavilyResults.length === 0 &&
+      apifyJobs.length === 0 && jobSpyJobs.length === 0) {
+    const error = new Error("All configured job search providers failed.") as Error & { code: string };
+    error.code = "JOB_SEARCH_PROVIDERS_FAILED";
+    throw error;
+  }
+  if (tavilyError !== undefined && tavilyResults.length === 0 && apifyJobs.length === 0 &&
+      jobSpyJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError)) &&
+      (!jobSpyEnabled || !jobSpyEligible || Boolean(jobSpyError))) {
+    const code = providerErrorCode("TAVILY", tavilyError);
+    if (tavilyError === 400 || tavilyError === 401 || tavilyError === 403) {
       throw new PermanentWorkerError(code, "The job search provider rejected the request.");
     }
     const error = new Error("The job search provider is temporarily unavailable.") as Error & { code: string };
     error.code = code;
     throw error;
   }
+  if (!apiKey && apifyError && apifyJobs.length === 0 && jobSpyJobs.length === 0) {
+    throw new PermanentWorkerError("APIFY_SEARCH_FAILED", "The external social search provider failed.");
+  }
+  if (!apiKey && jobSpyError && jobSpyJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError))) {
+    throw new PermanentWorkerError("JOBSPY_SEARCH_FAILED", "The free job-board search provider failed.");
+  }
 
-  const atsJobs = await fetchPublicAtsJobs(result.results.map((item) => item.url), context.signal, dependencies.fetcher);
+  const atsJobs = await fetchPublicAtsJobs(tavilyResults.map((item) => item.url), context.signal, dependencies.fetcher);
   const candidates = [
-    ...result.results.flatMap((item) => {
+    ...tavilyResults.flatMap((item) => {
       const url = normalizeJobUrl(item.url);
       return url ? [{ url, title: item.title, description: item.content ?? null,
-        company: new URL(url).hostname.replace(/^www\\./, ""), location: profile?.location ?? "ישראל",
+        company: new URL(url).hostname.replace(/^www\./, ""), location: profile?.location ?? "ישראל",
         applicationUrl: url, publishedAt: item.published_date ?? null, provider: "tavily" as const,
         employmentType: null as string | null, remote: null as boolean | null, score: item.score ?? null }] : [];
     }),
@@ -174,6 +231,22 @@ async function scrapeJobs(
         location: job.location ?? profile?.location ?? "ישראל", applicationUrl: job.applicationUrl,
         publishedAt: job.publishedAt, provider: job.provider, employmentType: job.employmentType,
         remote: job.remote, score: null as number | null }] : [];
+    }),
+    ...jobSpyJobs.flatMap((job) => {
+      const url = normalizeJobUrl(job.sourceUrl);
+      const applicationUrl = normalizeJobUrl(job.applicationUrl);
+      return url && applicationUrl ? [{ url, title: job.title, description: job.description,
+        company: job.company, location: job.location ?? profile?.location ?? "ישראל",
+        applicationUrl, publishedAt: job.publishedAt, provider: job.provider,
+        employmentType: job.employmentType, remote: job.remote, score: null as number | null }] : [];
+    }),
+    ...apifyJobs.flatMap((job) => {
+      const url = normalizeJobUrl(job.sourceUrl);
+      const applicationUrl = normalizeJobUrl(job.applicationUrl);
+      return url && applicationUrl ? [{ url, title: job.title, description: job.description,
+        company: job.company, location: job.location ?? profile?.location ?? "ישראל",
+        applicationUrl, publishedAt: job.publishedAt, provider: job.provider,
+        employmentType: job.employmentType, remote: job.remote, score: null as number | null }] : [];
     }),
   ];
   const unique = new Map<string, (typeof candidates)[number]>();

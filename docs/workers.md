@@ -35,7 +35,10 @@ The process waits for all BullMQ workers to become ready before opening the heal
 - `REDIS_URL`
 - `AWS_REGION`
 - `TOKEN_VAULT_SECRET_PREFIX`
-- `TAVILY_API_KEY`
+- `TAVILY_API_KEY` (required for Tavily web and Israeli job-board discovery)\n- `APIFY_API_TOKEN` (optional; enables direct public LinkedIn Jobs, Facebook public-post, and X public-post Actors; keep only on the dedicated worker host)
+- `APIFY_SOCIAL_ENABLED=true` (explicit opt-in for the paid Apify calls from the manual scan API; each Actor run is capped at $0.25, so a full three-source scan can spend up to $0.75)
+- `JOBSPY_ENABLED=true` (optional; enables the free open-source JobSpy Python adapter for LinkedIn, Indeed and Bayt; requires Python 3.10+ and `pip install -r requirements-jobspy.txt` on the dedicated worker host)
+- `JOBSPY_PYTHON` (optional; Python executable path, defaults to `python3`)
 - `OPENAI_API_KEY` and optionally `OPENAI_MODEL`
 
 Optional trusted operator settings:
@@ -98,3 +101,51 @@ The scraper combines Tavily discovery with direct public ATS feeds. Tavily remai
 Supported feeds: Greenhouse (`boards-api.greenhouse.io`), Lever (`api.lever.co`) and Ashby (`api.ashbyhq.com`). The worker recognizes only exact HTTPS career-board hosts, extracts a constrained board slug, constructs requests against fixed vendor API hosts, caps each scan at six distinct boards, applies a 9-second timeout, rejects redirects, validates responses with Zod and normalizes application URLs. Each upstream response is bounded to 2 MiB while streaming, including when Content-Length is missing or inaccurate. It never fetches arbitrary search-result URLs.
 
 This is a hybrid search/index plus employer-feed approach, not unrestricted crawling. Public feeds are company-specific and require a discovered board slug. Private/login-only pages and groups are not accessed; LinkedIn and Facebook are covered only through public indexed results. No proxy evasion, login automation or CAPTCHA solving is used.
+
+
+## Apify social job discovery
+
+The worker can optionally supplement Tavily with bounded Apify Actors. Set `APIFY_API_TOKEN` only on the dedicated worker host (never in browser or Vercel client variables). The token is sent as an Authorization Bearer header to the fixed Apify API host and is never placed in URLs, queue payloads, logs, or database rows.
+
+Configured Actors:
+- LinkedIn public job listings: `subimpact/linkedin-jobs-api` (searches keyword + location; public logged-out listings only).
+- Facebook public posts: `automation_craft/facebook-search-scraper` (recent public keyword posts; no private groups or authenticated content).
+- X public posts: `xquik/x-tweet-scraper` (latest public keyword search).
+
+Each run is capped at 10 dataset items, 1 GiB Actor memory, a 45-second synchronous wait and a $0.25 Actor charge ceiling where supported by the Apify API. Dataset response bodies are capped at 2 MiB while streaming and normalized through fixed source-specific URL allowlists. Provider outputs are untrusted and only a small normalized set of fields is saved under the current user's JWT/RLS context.
+
+The existing queue source mapping is: `linkedin` → LinkedIn Actor, `facebook` → Facebook Actor, and `public_feed` → X Actor. Tavily remains a parallel discovery fallback. Other source types continue using the existing Tavily + ATS feed pipeline.
+
+This application uses Apify's HTTPS Actor API from the worker for deterministic production execution; it does not embed an MCP client in the web request path. For developer/agent workflows, the official hosted Apify MCP server can expose these same Actors:
+
+```text
+https://mcp.apify.com?tools=subimpact/linkedin-jobs-api,automation_craft/facebook-search-scraper,xquik/x-tweet-scraper
+```
+
+Connect that URL as a remote MCP server in an MCP-compatible development agent and complete Apify OAuth. Actor runs are billed to the connected Apify account. Review each Actor's current pricing, permissions, source-platform terms and data-protection obligations before enabling production runs. The integration does not log in to social accounts, access private groups/profiles, solve CAPTCHAs, or bypass access controls.
+
+
+## Free job-board discovery (JobSpy)
+
+The worker can optionally run the open-source JobSpy library alongside Tavily and Apify. Enable it with `JOBSPY_ENABLED=true` and install the pinned Python dependency from `requirements-jobspy.txt` on the dedicated worker host. The adapter searches LinkedIn, Indeed (Israel) and Bayt, requests at most five results per board, disables description-page enrichment, applies a 35-second process timeout, and caps JSON output at 2 MiB. No proxy, login cookie or CAPTCHA bypass is configured. Google Jobs is currently documented as unavailable in JobSpy, so it is not enabled. JobSpy is best-effort: if the Python runtime or an upstream board is unavailable, Tavily and Apify continue independently.
+
+JobSpy is used for `linkedin`, `alljobs` and `company_careers` queue sources. It does not provide Facebook or X search. Those sources continue using public Tavily-indexed results and the optional Apify Actors. Do not treat the absence of Facebook/X results as a scraper error.
+
+FreeHire's unauthenticated API is restricted to personal and non-commercial use in its published terms; do not embed that free tier in this multi-user product without obtaining an appropriate commercial licence. See https://freehire.me/docs/api.
+
+
+## MVP manual scan flow
+
+The authenticated `POST /api/jobs/scan` endpoint now combines the five Tavily search groups, public Greenhouse/Lever/Ashby feeds discovered from result URLs, optional JobSpy (when `JOBSPY_INLINE_ENABLED=true` and Python is available in the Node runtime), and optional Apify social Actors. Apify manual-scan calls require both `APIFY_API_TOKEN` and the explicit `APIFY_SOCIAL_ENABLED=true` opt-in; three Actors can incur up to $0.75 per scan at the configured per-run ceiling. Results are normalized, deduplicated by URL per authenticated user, stored under that user's RLS context, and include `raw_metadata.search_provider` for UI source labels.
+
+The UI scan action refreshes and displays the source label for each saved result. The endpoint has a 60-second maximum duration and runs providers concurrently. JobSpy is best-effort: a missing Python executable or package does not prevent Tavily, ATS, or Apify results from being saved. For reliable JobSpy coverage in production, install Python and `requirements-jobspy.txt` on the dedicated worker host and keep the background worker enabled. Never expose `APIFY_API_TOKEN` or other provider secrets to browser variables.
+
+
+For the web/API runtime, use the separate `JOBSPY_INLINE_ENABLED=true` flag only when that runtime has Python 3.10+ and the pinned package installed. Keep `JOBSPY_ENABLED=true` on the dedicated BullMQ worker. Do not copy the worker flag into Vercel unless Python is available there.
+
+
+## Free default source for the MVP button
+
+The authenticated manual scan now always calls the public Remote OK JSON feed in parallel with any configured Tavily, ATS, JobSpy, and optional Apify sources. Remote OK requires no account, API key, proxy, Python runtime, or paid Actor. It is therefore the no-configuration fallback when the optional providers are absent. The scan stores the canonical Remote OK job URL as both the source and application URL; the UI must show the source name **Remote OK** and link directly to that canonical listing with a normal followed link, as required by Remote OK's feed terms. Remote OK is a remote-work feed and does not replace comprehensive Israeli local job-board coverage.
+
+Apify remains disabled unless both its token and explicit paid opt-in are present. No paid source is required for the default Remote OK scan.
