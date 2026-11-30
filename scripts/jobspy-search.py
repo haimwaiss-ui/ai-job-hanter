@@ -7,7 +7,7 @@ import sys
 from datetime import date, datetime
 
 MAX_INPUT_BYTES = 16_384
-ALLOWED_SITES = {"linkedin", "indeed", "google"}
+ALLOWED_SITES = {"linkedin", "indeed", "bayt"}
 
 
 def clean(value, limit=8000):
@@ -41,7 +41,6 @@ def main():
     frame = scrape_jobs(
         site_name=sorted(ALLOWED_SITES),
         search_term=query[:300],
-        google_search_term=(query + " jobs " + location)[:400],
         location=location[:120],
         results_wanted=5,
         hours_old=168,
