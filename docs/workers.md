@@ -35,7 +35,7 @@ The process waits for all BullMQ workers to become ready before opening the heal
 - `REDIS_URL`
 - `AWS_REGION`
 - `TOKEN_VAULT_SECRET_PREFIX`
-- `TAVILY_API_KEY`
+- `TAVILY_API_KEY` (required for Tavily web and Israeli job-board discovery)\n- `APIFY_API_TOKEN` (optional; enables direct public LinkedIn Jobs, Facebook public-post, and X public-post Actors; keep only on the dedicated worker host)
 - `OPENAI_API_KEY` and optionally `OPENAI_MODEL`
 
 Optional trusted operator settings:
@@ -98,3 +98,25 @@ The scraper combines Tavily discovery with direct public ATS feeds. Tavily remai
 Supported feeds: Greenhouse (`boards-api.greenhouse.io`), Lever (`api.lever.co`) and Ashby (`api.ashbyhq.com`). The worker recognizes only exact HTTPS career-board hosts, extracts a constrained board slug, constructs requests against fixed vendor API hosts, caps each scan at six distinct boards, applies a 9-second timeout, rejects redirects, validates responses with Zod and normalizes application URLs. Each upstream response is bounded to 2 MiB while streaming, including when Content-Length is missing or inaccurate. It never fetches arbitrary search-result URLs.
 
 This is a hybrid search/index plus employer-feed approach, not unrestricted crawling. Public feeds are company-specific and require a discovered board slug. Private/login-only pages and groups are not accessed; LinkedIn and Facebook are covered only through public indexed results. No proxy evasion, login automation or CAPTCHA solving is used.
+
+
+## Apify social job discovery
+
+The worker can optionally supplement Tavily with bounded Apify Actors. Set `APIFY_API_TOKEN` only on the dedicated worker host (never in browser or Vercel client variables). The token is sent as an Authorization Bearer header to the fixed Apify API host and is never placed in URLs, queue payloads, logs, or database rows.
+
+Configured Actors:
+- LinkedIn public job listings: `subimpact/linkedin-jobs-api` (searches keyword + location; public logged-out listings only).
+- Facebook public posts: `automation_craft/facebook-search-scraper` (recent public keyword posts; no private groups or authenticated content).
+- X public posts: `xquik/x-tweet-scraper` (latest public keyword search).
+
+Each run is capped at 10 dataset items, 1 GiB Actor memory, a 45-second synchronous wait and a $0.25 Actor charge ceiling where supported by the Apify API. Dataset response bodies are capped at 2 MiB while streaming and normalized through fixed source-specific URL allowlists. Provider outputs are untrusted and only a small normalized set of fields is saved under the current user's JWT/RLS context.
+
+The existing queue source mapping is: `linkedin` → LinkedIn Actor, `facebook` → Facebook Actor, and `public_feed` → X Actor. Tavily remains a parallel discovery fallback. Other source types continue using the existing Tavily + ATS feed pipeline.
+
+This application uses Apify's HTTPS Actor API from the worker for deterministic production execution; it does not embed an MCP client in the web request path. For developer/agent workflows, the official hosted Apify MCP server can expose these same Actors:
+
+```text
+https://mcp.apify.com?tools=subimpact/linkedin-jobs-api,automation_craft/facebook-search-scraper,xquik/x-tweet-scraper
+```
+
+Connect that URL as a remote MCP server in an MCP-compatible development agent and complete Apify OAuth. Actor runs are billed to the connected Apify account. Review each Actor's current pricing, permissions, source-platform terms and data-protection obligations before enabling production runs. The integration does not log in to social accounts, access private groups/profiles, solve CAPTCHAs, or bypass access controls.
