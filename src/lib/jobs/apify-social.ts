@@ -65,7 +65,7 @@ async function readJsonLimited(response: Response): Promise<unknown> {
   return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
 }
 
-function actorInput(source: ApifySocialSource, query: string, location: string) {
+function safeApplicationUrl(value: string | null, fallback: string): string {\n  if (!value) return fallback;\n  try { const url = new URL(value); return url.protocol === "https:" && !url.username && !url.password ? url.toString() : fallback; }\n  catch { return fallback; }\n}\n\nfunction actorInput(source: ApifySocialSource, query: string, location: string) {
   switch (source) {
     case "linkedin":
       return {
@@ -108,11 +108,11 @@ function normalizeRows(source: ApifySocialSource, raw: unknown[]): AtsJob[] {
     const applyUrl = source === "linkedin"
       ? (text(row, ["applyUrl", "applicationUrl"]) ?? url)
       : (text(row, ["externalUrl", "link", "linkUrl"]) ?? url);
-    const safeApply = safeUrl(applyUrl) ?? url;
+    const safeApply = safeApplicationUrl(applyUrl, url);
     const published = text(row, ["postedAt", "posted_at", "publishedAt", "createdAt", "timestamp"], 80);
     const parsedDate = published ? new Date(published) : null;
     return [{
-      provider: source === "linkedin" ? "greenhouse" : source === "facebook" ? "lever" : "ashby",
+      provider: source === "linkedin" ? "apify_linkedin" : source === "facebook" ? "apify_facebook" : "apify_x",
       title,
       company,
       location: text(row, ["location", "searchLocation"], 240),
