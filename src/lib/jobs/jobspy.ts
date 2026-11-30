@@ -5,7 +5,7 @@ import type { AtsJob, AtsProvider } from "@/lib/jobs/ats-feeds";
 
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const jobSpyRowSchema = z.object({
-  site: z.enum(["linkedin", "indeed", "google"]),
+  site: z.enum(["linkedin", "indeed", "bayt"]),
   title: z.string().trim().min(1).max(300),
   company: z.string().trim().min(1).max(200),
   location: z.string().nullable().optional(),
@@ -20,7 +20,7 @@ const jobSpyRowSchema = z.object({
 const providerBySite: Record<z.infer<typeof jobSpyRowSchema>["site"], AtsProvider> = {
   linkedin: "jobspy_linkedin",
   indeed: "jobspy_indeed",
-  google: "jobspy_google",
+  bayt: "jobspy_bayt",
 };
 
 function safeHttps(value: string): string | null {
