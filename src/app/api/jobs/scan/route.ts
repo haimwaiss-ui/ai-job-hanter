@@ -115,7 +115,7 @@ export async function POST(request: Request) {
 
   const tavilyKey = process.env.TAVILY_API_KEY;
   const apifyToken = process.env.APIFY_SOCIAL_ENABLED === "true" ? process.env.APIFY_API_TOKEN : undefined;
-  const jobSpyEnabled = process.env.JOBSPY_ENABLED === "true";
+  const jobSpyEnabled = process.env.JOBSPY_INLINE_ENABLED === "true";
   if (!tavilyKey && !apifyToken && !jobSpyEnabled) {
     return NextResponse.json({
       error: "לא הוגדר מקור חיפוש. יש להגדיר Tavily, Apify או JobSpy בשרת.",
