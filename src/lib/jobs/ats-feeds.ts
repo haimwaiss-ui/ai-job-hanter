@@ -15,7 +15,8 @@ export interface AtsJob {
   remote: boolean | null;
 }
 
-type Board = { provider: AtsProvider; slug: string };
+type AtsBoardProvider = "greenhouse" | "lever" | "ashby";
+type Board = { provider: AtsBoardProvider; slug: string };
 
 const MAX_ATS_FEED_BYTES = 2 * 1024 * 1024;
 
@@ -135,7 +136,7 @@ export function detectPublicAtsBoard(value: string): Board | null {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password) return null;
 
-    const providers: Record<string, AtsProvider> = {
+    const providers: Record<string, AtsBoardProvider> = {
       "boards.greenhouse.io": "greenhouse",
       "jobs.lever.co": "lever",
       "jobs.ashbyhq.com": "ashby",
@@ -156,7 +157,7 @@ async function read(
   signal: AbortSignal | undefined,
   fetcher: typeof fetch,
 ): Promise<AtsJob[]> {
-  const urls: Record<AtsProvider, string> = {
+  const urls: Record<AtsBoardProvider, string> = {
     greenhouse: `https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(board.slug)}/jobs?content=true`,
     lever: `https://api.lever.co/v0/postings/${encodeURIComponent(board.slug)}?mode=json`,
     ashby: `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(board.slug)}?includeCompensation=true`,
