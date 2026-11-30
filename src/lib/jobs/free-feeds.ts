@@ -27,7 +27,7 @@ function safeRemoteOkUrl(value: string): string | null {
 
 async function readLimited(response: Response): Promise<unknown> {
   const length = response.headers.get("content-length");
-  if (length && /^\\d+$/.test(length) && Number(length) > MAX_BYTES) {
+  if (length && /^\d+$/.test(length) && Number(length) > MAX_BYTES) {
     await response.body?.cancel().catch(() => undefined);
     return null;
   }
@@ -63,7 +63,7 @@ async function readLimited(response: Response): Promise<unknown> {
 }
 
 function queryTerms(query: string): string[] {
-  return [...new Set(query.toLowerCase().split(/[^\\p{L}\\p{N}]+/u)
+  return [...new Set(query.toLowerCase().split(/[^a-z0-9]+/g)
     .filter((term) => term.length >= 3)
     .filter((term) => !["the", "and", "for", "with", "senior", "junior", "israel"].includes(term)))]
     .slice(0, 12);
