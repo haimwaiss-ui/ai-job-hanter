@@ -142,3 +142,10 @@ The UI scan action refreshes and displays the source label for each saved result
 
 
 For the web/API runtime, use the separate `JOBSPY_INLINE_ENABLED=true` flag only when that runtime has Python 3.10+ and the pinned package installed. Keep `JOBSPY_ENABLED=true` on the dedicated BullMQ worker. Do not copy the worker flag into Vercel unless Python is available there.
+
+
+## Free default source for the MVP button
+
+The authenticated manual scan now always calls the public Remote OK JSON feed in parallel with any configured Tavily, ATS, JobSpy, and optional Apify sources. Remote OK requires no account, API key, proxy, Python runtime, or paid Actor. It is therefore the no-configuration fallback when the optional providers are absent. The scan stores the canonical Remote OK job URL as both the source and application URL; the UI must show the source name **Remote OK** and link directly to that canonical listing with a normal followed link, as required by Remote OK's feed terms. Remote OK is a remote-work feed and does not replace comprehensive Israeli local job-board coverage.
+
+Apify remains disabled unless both its token and explicit paid opt-in are present. No paid source is required for the default Remote OK scan.
