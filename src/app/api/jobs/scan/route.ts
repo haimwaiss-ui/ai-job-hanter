@@ -9,6 +9,7 @@ import {
 import { fetchPublicAtsJobs } from "@/lib/jobs/ats-feeds";
 import { searchApifySocialJobs, type ApifySocialSource } from "@/lib/jobs/apify-social";
 import { searchJobSpyJobs } from "@/lib/jobs/jobspy";
+import { fetchRemoteOkJobs } from "@/lib/jobs/free-feeds";
 import type { AtsJob, AtsProvider } from "@/lib/jobs/ats-feeds";
 import {
   hasJsonContentType,
@@ -116,12 +117,6 @@ export async function POST(request: Request) {
   const tavilyKey = process.env.TAVILY_API_KEY;
   const apifyToken = process.env.APIFY_SOCIAL_ENABLED === "true" ? process.env.APIFY_API_TOKEN : undefined;
   const jobSpyEnabled = process.env.JOBSPY_INLINE_ENABLED === "true";
-  if (!tavilyKey && !apifyToken && !jobSpyEnabled) {
-    return NextResponse.json({
-      error: "לא הוגדר מקור חיפוש. יש להגדיר Tavily, Apify או JobSpy בשרת.",
-      code: "JOB_SEARCH_NOT_CONFIGURED",
-    }, { status: 503 });
-  }
 
   const controller = new AbortController();
   const requestAbort = () => controller.abort();
@@ -143,14 +138,19 @@ export async function POST(request: Request) {
     const jobSpyPromise = jobSpyEnabled
       ? searchJobSpyJobs(query, location, controller.signal).then(
           (jobs) => ({ status: "fulfilled" as const, value: jobs }),
-          () => ({ status: "rejected" as const }),
+          () => ({ status: "rejected" as const, value: [] as AtsJob[] }),
         )
-      : Promise.resolve({ status: "skipped" as const });
+      : Promise.resolve({ status: "skipped" as const, value: [] as AtsJob[] });
+    const remoteOkPromise = fetchRemoteOkJobs(roleAndSkills.join(" "), controller.signal).then(
+      (jobs) => ({ status: "fulfilled" as const, value: jobs }),
+      () => ({ status: "rejected" as const, value: [] as AtsJob[] }),
+    );
 
-    const [tavilySettled, apifySettled, jobSpyResult] = await Promise.all([
+    const [tavilySettled, apifySettled, jobSpyResult, remoteOkResult] = await Promise.all([
       tavilyPromise,
       apifyPromise,
       jobSpyPromise,
+      remoteOkPromise,
     ]);
 
     const tavilyGroups = tavilySettled.flatMap((result) =>
@@ -164,6 +164,7 @@ export async function POST(request: Request) {
     );
     const apifyFailed = apifySettled.length - apifyJobs.length;
     const jobSpyJobs = jobSpyResult.status === "fulfilled" ? jobSpyResult.value : [];
+    const remoteOkJobs = remoteOkResult.value;
 
     const atsJobs = await fetchPublicAtsJobs(
       tavilyResults.map((item) => item.url),
@@ -194,6 +195,10 @@ export async function POST(request: Request) {
       }),
       ...jobSpyJobs.flatMap((job) => {
         const candidate = fromAts(job, location);
+        return candidate ? [candidate] : [];
+      }),
+      ...remoteOkJobs.flatMap((job) => {
+        const candidate = fromAts(job, "Remote");
         return candidate ? [candidate] : [];
       }),
       ...apifyJobs.flatMap((job) => {
@@ -275,6 +280,7 @@ export async function POST(request: Request) {
       tavily: tavilyResults.length,
       ats: atsJobs.length,
       jobspy: jobSpyJobs.length,
+      remoteok: remoteOkJobs.length,
       apify_linkedin: apifyJobs.filter((job) => job.provider === "apify_linkedin").length,
       apify_facebook: apifyJobs.filter((job) => job.provider === "apify_facebook").length,
       apify_x: apifyJobs.filter((job) => job.provider === "apify_x").length,
@@ -283,6 +289,7 @@ export async function POST(request: Request) {
       tavily: tavilyKey ? (tavilyFailed ? "partial" : "ok") : "not_configured",
       apify: apifyToken ? (apifyFailed ? "partial" : "ok") : (process.env.APIFY_API_TOKEN ? "disabled" : "not_configured"),
       jobspy: jobSpyEnabled ? (jobSpyResult.status === "fulfilled" ? "ok" : "unavailable") : "not_configured",
+      remoteok: remoteOkResult.status === "fulfilled" ? "ok" : "unavailable",
     };
 
     const { error: eventError } = await supabase.from("user_activity_events").insert({
@@ -293,7 +300,7 @@ export async function POST(request: Request) {
         found: unique.size,
         inserted: inserted.length,
         source_counts: sourceCounts,
-        failed_sources: tavilyFailed + apifyFailed + (jobSpyResult.status === "rejected" ? 1 : 0),
+        failed_sources: tavilyFailed + apifyFailed + (jobSpyResult.status === "rejected" ? 1 : 0) + (remoteOkResult.status === "rejected" ? 1 : 0),
       },
     });
     if (eventError) console.warn("job_scan_event_write_failed");
@@ -309,7 +316,7 @@ export async function POST(request: Request) {
       inserted: inserted.length,
       sourceCounts,
       providerStatus,
-      failedSources: tavilyFailed + apifyFailed + (jobSpyResult.status === "rejected" ? 1 : 0),
+      failedSources: tavilyFailed + apifyFailed + (jobSpyResult.status === "rejected" ? 1 : 0) + (remoteOkResult.status === "rejected" ? 1 : 0),
       message: `הסריקה המשולבת הסתיימה: נמצאו ${found} תוצאות ייחודיות, ${inserted.length} משרות חדשות נשמרו.`,
     });
   } finally {
