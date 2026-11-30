@@ -46,3 +46,10 @@ jobs:
 
       - name: Build dedicated BullMQ worker image
         run: docker build --file Dockerfile.worker --tag ai-job-hanter-worker:ci .
+
+      - name: Smoke-test worker image Python adapter
+        run: >-
+          docker run --rm --entrypoint /bin/sh ai-job-hanter-worker:ci
+          -ec 'test -f /app/scripts/jobspy-search.py &&
+          test -x /opt/jobspy-venv/bin/python &&
+          /opt/jobspy-venv/bin/python -c "import jobspy"'
