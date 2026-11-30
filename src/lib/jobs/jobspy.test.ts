@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeJobSpyRows } from "@/lib/jobs/jobspy";
 
 describe("JobSpy normalization", () => {
-  it("normalizes LinkedIn, Indeed and Google Jobs results", () => {
+  it("normalizes LinkedIn, Indeed Israel and Bayt results", () => {
     const jobs = normalizeJobSpyRows([
       {
         site: "linkedin",
