@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export type AtsProvider = "greenhouse" | "lever" | "ashby";
+export type AtsProvider = "greenhouse" | "lever" | "ashby" | "apify_linkedin" | "apify_facebook" | "apify_x";
 
 export interface AtsJob {
   provider: AtsProvider;
