@@ -2,10 +2,10 @@ import { NextResponse } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { activityEventSchema } from "@/lib/validation/job-hunter";
 import {
-  contentLengthExceeds,
   hasJsonContentType,
   isSameOriginMutation,
   MAX_JSON_BODY_BYTES,
+  readRequestJsonLimited,
 } from "@/lib/http/request-guards";
 
 export const runtime = "nodejs";
@@ -17,9 +17,6 @@ export async function POST(request: Request) {
   if (!hasJsonContentType(request)) {
     return NextResponse.json({ error: "Expected application/json" }, { status: 415 });
   }
-  if (contentLengthExceeds(request, MAX_JSON_BODY_BYTES)) {
-    return NextResponse.json({ error: "Request body too large" }, { status: 413 });
-  }
 
   const supabase = await createSupabaseServerClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -27,8 +24,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body: unknown = await request.json().catch(() => null);
-  const parsed = activityEventSchema.safeParse(body);
+  const bodyRead = await readRequestJsonLimited(request, MAX_JSON_BODY_BYTES);
+  if (!bodyRead.ok) {
+    const tooLarge = bodyRead.reason === "too_large";
+    return NextResponse.json(
+      { error: tooLarge ? "Request body too large" : "Invalid JSON body" },
+      { status: tooLarge ? 413 : 400 },
+    );
+  }
+
+  const parsed = activityEventSchema.safeParse(bodyRead.value);
   if (!parsed.success) {
     return NextResponse.json({ error: "Unsupported activity event" }, { status: 422 });
   }
