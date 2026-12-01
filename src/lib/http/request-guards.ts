@@ -9,6 +9,10 @@ export type LimitedTextRead =
   | { ok: true; text: string }
   | { ok: false; reason: "too_large" | "unreadable" | "invalid_utf8" };
 
+export type LimitedJsonRead =
+  | { ok: true; value: unknown }
+  | { ok: false; reason: "too_large" | "unreadable" | "invalid_utf8" | "invalid_json" };
+
 export function isSameOriginMutation(request: Request): boolean {
   const origin = request.headers.get("origin");
   if (!origin) return false;
@@ -25,18 +29,18 @@ export function isSameOriginMutation(request: Request): boolean {
 
 export function hasJsonContentType(request: Request): boolean {
   const contentType = request.headers.get("content-type") ?? "";
-  return /^application\/json(?:\s*;|$)/i.test(contentType);
+  return /^application\\/json(?:\\s*;|$)/i.test(contentType);
 }
 
 export function hasMultipartFormDataContentType(request: Request): boolean {
   const contentType = request.headers.get("content-type") ?? "";
-  return /^multipart\/form-data\s*;/i.test(contentType);
+  return /^multipart\\/form-data\\s*;/i.test(contentType);
 }
 
 export function contentLengthExceeds(request: Request, maxBytes: number): boolean {
   const value = request.headers.get("content-length");
   if (value === null) return false;
-  if (!/^\d+$/.test(value)) return true;
+  if (!/^\\d+$/.test(value)) return true;
   return Number(value) > maxBytes;
 }
 
@@ -117,5 +121,21 @@ export async function readRequestTextLimited(
     };
   } catch {
     return { ok: false, reason: "invalid_utf8" };
+  }
+}
+
+/** Parses JSON only after the request body has passed the streamed byte limit. */
+export async function readRequestJsonLimited(
+  request: Request,
+  maxBytes: number,
+): Promise<LimitedJsonRead> {
+  const result = await readRequestTextLimited(request, maxBytes);
+  if (!result.ok) return result;
+
+  try {
+    const value: unknown = JSON.parse(result.text);
+    return { ok: true, value };
+  } catch {
+    return { ok: false, reason: "invalid_json" };
   }
 }
