@@ -6,10 +6,10 @@ import {
   updateApplicationStatusForTenant,
 } from "@/lib/services/applications";
 import {
-  contentLengthExceeds,
   hasJsonContentType,
   isSameOriginMutation,
   MAX_JSON_BODY_BYTES,
+  readRequestJsonLimited,
 } from "@/lib/http/request-guards";
 
 export const runtime = "nodejs";
@@ -47,9 +47,6 @@ export async function PATCH(request: Request) {
   if (!hasJsonContentType(request)) {
     return NextResponse.json({ error: "Expected application/json" }, { status: 415 });
   }
-  if (contentLengthExceeds(request, MAX_JSON_BODY_BYTES)) {
-    return NextResponse.json({ error: "Request body too large" }, { status: 413 });
-  }
 
   const supabase = await createSupabaseServerClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -57,13 +54,20 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body: unknown = await request.json().catch(() => null);
-  if (body === null) {
+  const bodyRead = await readRequestJsonLimited(request, MAX_JSON_BODY_BYTES);
+  if (!bodyRead.ok) {
+    const tooLarge = bodyRead.reason === "too_large";
+    return NextResponse.json(
+      { error: tooLarge ? "Request body too large" : "Invalid JSON body" },
+      { status: tooLarge ? 413 : 400 },
+    );
+  }
+  if (bodyRead.value === null) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
   try {
-    const application = await updateApplicationStatusForTenant(supabase, user.id, body);
+    const application = await updateApplicationStatusForTenant(supabase, user.id, bodyRead.value);
     const { error: eventError } = await supabase.from("user_activity_events").insert({
       user_id: user.id,
       event_type: "application_status_changed",
@@ -87,9 +91,6 @@ export async function POST(request: Request) {
   if (!hasJsonContentType(request)) {
     return NextResponse.json({ error: "Expected application/json" }, { status: 415 });
   }
-  if (contentLengthExceeds(request, MAX_JSON_BODY_BYTES)) {
-    return NextResponse.json({ error: "Request body too large" }, { status: 413 });
-  }
 
   const supabase = await createSupabaseServerClient();
   const { data: { user }, error: authError } = await supabase.auth.getUser();
@@ -97,13 +98,20 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body: unknown = await request.json().catch(() => null);
-  if (body === null) {
+  const bodyRead = await readRequestJsonLimited(request, MAX_JSON_BODY_BYTES);
+  if (!bodyRead.ok) {
+    const tooLarge = bodyRead.reason === "too_large";
+    return NextResponse.json(
+      { error: tooLarge ? "Request body too large" : "Invalid JSON body" },
+      { status: tooLarge ? 413 : 400 },
+    );
+  }
+  if (bodyRead.value === null) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
   try {
-    const application = await createApplicationForTenant(supabase, user.id, body);
+    const application = await createApplicationForTenant(supabase, user.id, bodyRead.value);
     const { error: eventError } = await supabase.from("user_activity_events").insert({
       user_id: user.id,
       event_type: "application_created",
