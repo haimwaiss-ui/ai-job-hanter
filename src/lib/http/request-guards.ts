@@ -29,18 +29,18 @@ export function isSameOriginMutation(request: Request): boolean {
 
 export function hasJsonContentType(request: Request): boolean {
   const contentType = request.headers.get("content-type") ?? "";
-  return /^application\\/json(?:\\s*;|$)/i.test(contentType);
+  return /^application\/json(?:\s*;|$)/i.test(contentType);
 }
 
 export function hasMultipartFormDataContentType(request: Request): boolean {
   const contentType = request.headers.get("content-type") ?? "";
-  return /^multipart\\/form-data\\s*;/i.test(contentType);
+  return /^multipart\/form-data\s*;/i.test(contentType);
 }
 
 export function contentLengthExceeds(request: Request, maxBytes: number): boolean {
   const value = request.headers.get("content-length");
   if (value === null) return false;
-  if (!/^\\d+$/.test(value)) return true;
+  if (!/^\d+$/.test(value)) return true;
   return Number(value) > maxBytes;
 }
 
