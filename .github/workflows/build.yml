@@ -15,9 +15,9 @@ concurrency:
 
 jobs:
   build:
-    name: Next.js production build
+    name: Next.js and worker container build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,7 +25,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       # No package-lock.json is committed yet; avoid setup-node's npm cache
       # until a lockfile is added, and install with npm install.
@@ -43,3 +43,13 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL || 'https://example.supabase.co' }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'preview-build-placeholder' }}
+
+      - name: Build dedicated BullMQ worker image
+        run: docker build --file Dockerfile.worker --tag ai-job-hanter-worker:ci .
+
+      - name: Smoke-test worker image Python adapter
+        run: >-
+          docker run --rm --entrypoint /bin/sh ai-job-hanter-worker:ci
+          -ec 'test -f /app/scripts/jobspy-search.py &&
+          test -x /opt/jobspy-venv/bin/python &&
+          /opt/jobspy-venv/bin/python -c "import jobspy"'
