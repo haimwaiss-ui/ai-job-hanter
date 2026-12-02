@@ -270,7 +270,7 @@ async function scrapeJobs(
     location: item.location,
     raw_metadata: { search_provider: item.provider, source: payload.source,
       search_profile_version: payload.searchProfileVersion, run_key: payload.runKey,
-      published_date: item.publishedAt, employment_type: item.employmentType, remote: item.remote } as Json,
+      published_date: item.publishedAt, employment_type: item.employmentType, remote: item.remote } as NonNullable<Json>,
     scraped_at: new Date().toISOString(),
   }));
   const { error: insertError } = await context.supabase.from("jobs").insert(rows);
@@ -400,7 +400,7 @@ async function processAi(
     generatedAt: new Date().toISOString(),
     ...analysis.data,
     tailoredResumePdfGenerated: false,
-  } as Json;
+  } as NonNullable<Json>;
 
   const { data: existing, error: existingError } = await context.supabase
     .from("applications")
@@ -417,7 +417,7 @@ async function processAi(
     analysis.data.matchScore >= 70 ? "matched" : "discovered";
   const patch = {
     match_score: analysis.data.matchScore,
-    match_reasons: analysis.data.matchReasons as Json,
+    match_reasons: analysis.data.matchReasons as NonNullable<Json>,
     ai_analysis: aiAnalysis,
     ...(analysis.data.coverLetter ? { cover_letter: analysis.data.coverLetter } : {}),
     ...(existing && ["discovered", "analyzing", "matched"].includes(existing.status)
