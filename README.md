@@ -25,14 +25,18 @@ Open http://localhost:3000. Without Supabase environment values, use "כניסה
 
 ## Supabase setup
 
-The repository now contains the 22 timestamped migrations reconstructed from the connected Supabase project's applied history. Do not replay them against production. Link the project and verify the recorded state first:
+The connected Supabase Production project has 23 applied migrations. This branch adds two forward migrations that are **not applied to Production**:
+- `20261122144000_user_api_rate_limits.sql`
+- `20261128134500_worker_queue_rate_limits.sql` (depends on the preceding rate-limit migration).
+
+Do not replay the 23 applied migrations against Production. Link the project and verify the recorded state first:
 
 ```bash
 npx supabase link --project-ref "$SUPABASE_PROJECT_ID"
 npx supabase migration list --linked
 ```
 
-The linked status must show all 22 versions as applied before any migration work continues. Never run `db reset` against production. Apply only new, reviewed forward migrations.
+The linked status must show all 23 Production versions as applied. Review and test the two pending forward migrations in an isolated Supabase branch before applying them to Production, and apply them in timestamp order. Never run `db reset` against Production.
 
 Configure Supabase Auth redirect URLs for the deployed domain and local development. Generate authoritative database types after schema changes. The script derives the project ref from `NEXT_PUBLIC_SUPABASE_URL` or accepts `SUPABASE_PROJECT_ID`; authenticate the Supabase CLI first with `supabase login` or `SUPABASE_ACCESS_TOKEN`:
 
@@ -47,6 +51,7 @@ npm run db:types
 - Web job discovery requires a server-side Tavily key. Search covers publicly indexed pages only; it cannot access private groups or login-only content.
 - Gmail scanning requires a configured Google OAuth application and a valid 32-byte encryption key.
 - The built-in scraper, AI-analysis, and submission handlers are implemented, but background processing is not active until the Custom Access Token Hook, a dedicated long-lived Node.js worker host, Redis, AWS Secrets Manager workload identity, and the required provider keys are configured. The submission handler deliberately falls back to Manual Assist unless an operator-reviewed, idempotent site adapter is installed.
+- This branch adds authenticated `POST /api/worker-queues` ingress for all three queues. It remains unavailable until the forward rate-limit migrations, a provisioned worker session, Redis, and a dedicated worker host are configured. The existing synchronous job-scan UI flow is unchanged.
 - Confirm the current production deployment in Vercel before treating a code change as live.
 
 ## Security
@@ -55,7 +60,7 @@ Never expose a Supabase service-role key in browser code or `NEXT_PUBLIC_*` vari
 
 ## Sprint 2.2 — tenant security and typed access
 
-The connected Supabase project has 22 timestamped migrations. The repository's `supabase/migrations` directory now contains the same 22 versioned SQL files, including private resume storage, Auth profile provisioning, tenant-safe worker infrastructure, employer workspace, Gmail OAuth, and later security hardening.
+The connected Supabase Production project has 23 applied migrations. The repository's `supabase/migrations` directory contains those 22 reconstructed applied migrations plus the two pending forward rate-limit migrations listed above. The applied history includes private resume storage, Auth profile provisioning, tenant-safe worker infrastructure, employer workspace, Gmail OAuth, and later security hardening.
 
 The `resumes` bucket is private, limited to PDF files up to 10 MiB, and accepts only canonical paths of the form `<user-uuid>/<uuid-v4>.pdf`. Storage SELECT/INSERT/DELETE policies check the authenticated owner in the path. Object replacement/upsert is not permitted. The resume API checks the PDF signature and coordinates metadata deletion with object cleanup.
 
@@ -75,21 +80,24 @@ Worker process variables are server-only: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `
 
 ### Verification
 
-Run `npm run typecheck`, `npm run test:unit`, and `npm run build`. For database checks, run `npx supabase migration list --linked` and confirm all 22 recorded versions are applied before adding a new migration. The repository history was reconstructed from the live recorded statements and no production DDL was executed during that reconciliation. Do not run `db reset` against production.
+Run `npm run typecheck`, `npm run test:unit`, and `npm run build`. For database checks, run `npx supabase migration list --linked` and confirm the 23 Production versions remain applied before reviewing the two pending forward migrations. The repository history was reconstructed from the live recorded statements and no Production DDL was executed during that reconciliation. Do not run `db reset` against Production.
 
 The live signup trigger was tested in a rolled-back transaction with a 200-character metadata name and created a profile with a 160-character name. Live privilege checks confirmed that profile INSERT, profile email UPDATE, resume parsed-text UPDATE, application status INSERT, and worker-session INSERT/UPDATE/DELETE are denied to `authenticated`. The live Storage bucket is private.
 
 Remaining security and operations work: enable leaked-password protection in Supabase Auth, add malware scanning/quarantine for uploaded PDFs, enable the Custom Access Token Hook in Supabase Dashboard, provision the dedicated worker identity, and configure Redis/AWS plus the server-side provider keys. The built-in `createWorkerHandlers()` module is already present; it still needs an operational host and isolated end-to-end verification.
+
 ## Employer workspace, web search, and Gmail
 
 The employer workspace uses the additive migration `009_employer_workspace_and_recruiting_pipeline.sql`; Gmail connections use `008_gmail_readonly_oauth_connections.sql`. Employer records are user-scoped with RLS. Applicant details are not exposed to employers until a candidate explicitly applies.
 
 ### Live web job search
+
 Set the server-only `TAVILY_API_KEY` environment variable in Vercel to enable multi-source search. Each scan runs separate searches for Israeli job boards (including AllJobs, Drushim, JobMaster, Jobnet and supported ATS job pages), publicly indexed LinkedIn job pages, publicly indexed Facebook pages/groups, publicly indexed X/Twitter posts, and the wider web. Results are tagged by source category in `raw_metadata`, deduplicated by normalized URL, and saved only to the signed-in user's jobs list. Without this key, the endpoint fails closed and explains that search is not configured. This is search-engine discovery, not unrestricted crawling: private groups, login-only posts, deleted content, and pages blocked from indexing cannot be guaranteed or accessed.
 
 Google Custom Search JSON API is closed to new customers, so the app uses a dedicated web-search provider instead.
 
 ### Gmail read-only scanning
+
 Configure a Google OAuth web application with this exact authorized redirect URI (the app handles Gmail OAuth directly; do not use the Supabase Auth callback for this flow):
 `https://ai-job-hanter.vercel.app/api/gmail/callback`
 
@@ -101,7 +109,9 @@ Enable the Gmail API and add these server-only Vercel environment variables:
 The app requests only `https://www.googleapis.com/auth/gmail.readonly`. Refresh tokens are encrypted with AES-256-GCM before storage. The scan checks recent message headers/snippets for job-related terms and stores matching snippets as private job records; it does not send or modify mail. Never expose these credentials through `NEXT_PUBLIC_*`.
 
 ### Email OTP authentication
+
 The login screen uses email one-time codes. In Supabase Dashboard → Authentication → Email Templates → Magic Link, change the template to include `{{ .Token }}` and remove `{{ .ConfirmationURL }}` so the email contains the six-digit code expected by the UI. The code is verified with `verifyOtp`.
 
 ### Israeli locality picker
+
 The location selector queries the official Population and Immigration Authority locality dataset at data.gov.il and only commits a value after the user selects a returned locality. It requires the upstream dataset API to remain reachable.
