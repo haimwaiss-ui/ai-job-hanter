@@ -149,3 +149,21 @@ For the web/API runtime, use the separate `JOBSPY_INLINE_ENABLED=true` flag only
 The authenticated manual scan now always calls the public Remote OK JSON feed in parallel with any configured Tavily, ATS, JobSpy, and optional Apify sources. Remote OK requires no account, API key, proxy, Python runtime, or paid Actor. It is therefore the no-configuration fallback when the optional providers are absent. The scan stores the canonical Remote OK job URL as both the source and application URL; the UI must show the source name **Remote OK** and link directly to that canonical listing with a normal followed link, as required by Remote OK's feed terms. Remote OK is a remote-work feed and does not replace comprehensive Israeli local job-board coverage.
 
 Apify remains disabled unless both its token and explicit paid opt-in are present. No paid source is required for the default Remote OK scan.
+
+## Authenticated queue ingress API
+
+`POST /api/worker-queues` accepts one strict Zod-discriminated request for `scraper-queue`, `ai-processing-queue`, or `submission-queue`. It returns HTTP 202 with the queue name, BullMQ job ID, and operation ID after Redis accepts the job.
+
+Example request bodies:
+
+```json
+{ "queue": "scraper-queue", "source": "alljobs", "searchProfileVersion": 1, "runKey": "manual-run-2026-11" }
+{ "queue": "ai-processing-queue", "jobId": "20000000-0000-4000-8000-000000000002", "resumeId": "30000000-0000-4000-8000-000000000003", "mode": "match" }
+{ "queue": "submission-queue", "applicationId": "40000000-0000-4000-8000-000000000004" }
+```
+
+The route derives `userId` from the verified Supabase session. It rejects caller-supplied `userId`, operation IDs, idempotency keys, token-vault references, access/refresh tokens, and unknown fields. Enqueue helpers repeat strict payload parsing, require a non-revoked and provisioned worker session, and verify that AI job/resume or submission application records belong to the authenticated user before adding a job.
+
+The route enforces same-origin JSON requests and a streamed 32 KiB body limit. Before opening Redis, it consumes a fixed, atomic, per-user database quota: `worker_scrape` allows 2 requests/minute, `worker_ai` allows 10 requests/minute, and `worker_submission` allows 3 requests/minute. Exhausted quotas return HTTP 429 with `Retry-After`; rate-limit RPC failures fail closed with HTTP 503. The existing `POST /api/jobs/scan` route remains synchronous; this endpoint is the explicit BullMQ ingress and should be used by an async UI flow only after Redis and a dedicated worker host are configured.
+
+A missing or incomplete worker session returns HTTP 409. Redis/configuration failures return a generic HTTP 503 without exposing provider or connection details. The database rate-limit migration must be applied before this endpoint is enabled in an environment; it extends the existing private per-user rate-limit RPC and does not grant table access to browser or service-role clients.
