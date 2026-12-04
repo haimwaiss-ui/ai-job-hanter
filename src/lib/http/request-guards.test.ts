@@ -5,6 +5,7 @@ import {
   hasMultipartFormDataContentType,
   isSameOriginMutation,
   readRequestBodyLimited,
+  readRequestJsonLimited,
   readRequestTextLimited,
 } from "./request-guards";
 
@@ -105,6 +106,43 @@ describe("request guards", () => {
     await expect(readRequestBodyLimited(request, 10)).resolves.toEqual({
       ok: true,
       bytes: new Uint8Array(0),
+    });
+  });
+
+  it("parses valid JSON from a streamed body without Content-Length", async () => {
+    const request = new Request("https://app.example/api", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"ok":true}',
+    });
+    expect(request.headers.has("content-length")).toBe(false);
+    await expect(readRequestJsonLimited(request, 11)).resolves.toEqual({
+      ok: true,
+      value: { ok: true },
+    });
+  });
+
+  it("rejects oversized JSON based on streamed bytes when Content-Length is absent", async () => {
+    const request = new Request("https://app.example/api", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"value":"this is too large"}',
+    });
+    await expect(readRequestJsonLimited(request, 10)).resolves.toEqual({
+      ok: false,
+      reason: "too_large",
+    });
+  });
+
+  it("rejects malformed JSON after enforcing the stream limit", async () => {
+    const request = new Request("https://app.example/api", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: '{"broken":',
+    });
+    await expect(readRequestJsonLimited(request, 32)).resolves.toEqual({
+      ok: false,
+      reason: "invalid_json",
     });
   });
 });
