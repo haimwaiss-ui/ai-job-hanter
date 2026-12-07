@@ -1,7 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
-import { aiAnalysisResultSchema, createTenantApplicationWithAiAnalysis, submissionAdapterResultSchema, workerSearchGroupForSource } from "./handlers";
+import { aiAnalysisResultSchema, createTenantApplicationWithAiAnalysis, createWorkerHandlers, submissionAdapterResultSchema, workerSearchGroupForSource } from "./handlers";
 
 describe("BullMQ worker handlers", () => {
+  it("exports all three runtime handlers required by the worker bootstrap", () => {
+    const handlers = createWorkerHandlers();
+
+    expect(handlers).toEqual({
+      scrape: expect.any(Function),
+      processAi: expect.any(Function),
+      submit: expect.any(Function),
+    });
+  });
   it("maps each scraper payload source to a bounded public search group", () => {
     expect(workerSearchGroupForSource("linkedin").includeDomains).toEqual(["linkedin.com"]);
     expect(workerSearchGroupForSource("alljobs").includeDomains).toContain("alljobs.co.il");
