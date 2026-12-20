@@ -8,6 +8,7 @@ import { PermanentWorkerError } from "@/lib/workers/runtime";
 import { fetchPublicAtsJobs } from "@/lib/jobs/ats-feeds";
 import { searchApifySocialJobs, type ApifySocialSource } from "@/lib/jobs/apify-social";
 import { searchJobSpyJobs } from "@/lib/jobs/jobspy";
+import { fetchRemoteOkJobs } from "@/lib/jobs/free-feeds";
 import {
   JOB_SEARCH_GROUPS,
   normalizeJobUrl,
@@ -133,9 +134,6 @@ async function scrapeJobs(
   const jobSpyEnabled = process.env.JOBSPY_ENABLED === "true";
   const jobSpyEligible = payload.source === "linkedin" ||
     payload.source === "alljobs" || payload.source === "company_careers";
-  if (!apiKey && !(apifyToken && apifySource) && !(jobSpyEnabled && jobSpyEligible)) {
-    throw new PermanentWorkerError("JOB_SEARCH_NOT_CONFIGURED", "No search provider is configured for this source.");
-  }
 
   const { data: profile, error: profileError } = await context.supabase
     .from("profiles")
@@ -192,14 +190,23 @@ async function scrapeJobs(
     }
   }
 
+  // Remote OK is a free public feed and remains available as a fallback even
+  // when paid search providers are not configured or temporarily unavailable.
+  let remoteOkJobs: Awaited<ReturnType<typeof fetchRemoteOkJobs>> = [];
+  try {
+    remoteOkJobs = await fetchRemoteOkJobs(roleTerms.join(" "), context.signal, dependencies.fetcher);
+  } catch {
+    // A public-feed outage must not discard results from other providers.
+  }
+
   if (tavilyError !== undefined && apifyError && tavilyResults.length === 0 &&
-      apifyJobs.length === 0 && jobSpyJobs.length === 0) {
+      apifyJobs.length === 0 && jobSpyJobs.length === 0 && remoteOkJobs.length === 0) {
     const error = new Error("All configured job search providers failed.") as Error & { code: string };
     error.code = "JOB_SEARCH_PROVIDERS_FAILED";
     throw error;
   }
   if (tavilyError !== undefined && tavilyResults.length === 0 && apifyJobs.length === 0 &&
-      jobSpyJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError)) &&
+      jobSpyJobs.length === 0 && remoteOkJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError)) &&
       (!jobSpyEnabled || !jobSpyEligible || Boolean(jobSpyError))) {
     const code = providerErrorCode("TAVILY", tavilyError);
     if (tavilyError === 400 || tavilyError === 401 || tavilyError === 403) {
@@ -209,10 +216,10 @@ async function scrapeJobs(
     error.code = code;
     throw error;
   }
-  if (!apiKey && apifyError && apifyJobs.length === 0 && jobSpyJobs.length === 0) {
+  if (!apiKey && apifyError && apifyJobs.length === 0 && jobSpyJobs.length === 0 && remoteOkJobs.length === 0) {
     throw new PermanentWorkerError("APIFY_SEARCH_FAILED", "The external social search provider failed.");
   }
-  if (!apiKey && jobSpyError && jobSpyJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError))) {
+  if (!apiKey && jobSpyError && jobSpyJobs.length === 0 && remoteOkJobs.length === 0 && (!apifyToken || !apifySource || Boolean(apifyError))) {
     throw new PermanentWorkerError("JOBSPY_SEARCH_FAILED", "The free job-board search provider failed.");
   }
 
@@ -239,6 +246,14 @@ async function scrapeJobs(
         company: job.company, location: job.location ?? profile?.location ?? "ישראל",
         applicationUrl, publishedAt: job.publishedAt, provider: job.provider,
         employmentType: job.employmentType, remote: job.remote, score: null as number | null }] : [];
+    }),
+    ...remoteOkJobs.flatMap((job) => {
+      const url = normalizeJobUrl(job.sourceUrl);
+      const applicationUrl = normalizeJobUrl(job.applicationUrl);
+      return url && applicationUrl ? [{ url, title: job.title, description: job.description,
+        company: job.company, location: job.location ?? "Remote", applicationUrl,
+        publishedAt: job.publishedAt, provider: job.provider, employmentType: job.employmentType,
+        remote: job.remote, score: null as number | null }] : [];
     }),
     ...apifyJobs.flatMap((job) => {
       const url = normalizeJobUrl(job.sourceUrl);
