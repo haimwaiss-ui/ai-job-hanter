@@ -10,6 +10,78 @@ describe("BullMQ worker handlers", () => {
     expect(workerSearchGroupForSource("public_feed").id).toBe("web");
   });
 
+  it("keeps Remote OK results in tenant-scoped background scans", async () => {
+    const userId = "10000000-0000-4000-8000-000000000001";
+    const insertedRows: Array<Record<string, unknown>> = [];
+    const profileQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      maybeSingle: vi.fn().mockResolvedValue({
+        data: { headline: "Data Analyst", location: "Tel Aviv", skills: ["SQL"], preferred_locations: [] },
+        error: null,
+      }),
+    };
+    const existingJobsQuery = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      in: vi.fn().mockResolvedValue({ data: [], error: null }),
+    };
+    const insertJobsQuery = {
+      insert: vi.fn((rows: Array<Record<string, unknown>>) => {
+        insertedRows.push(...rows);
+        return Promise.resolve({ error: null });
+      }),
+    };
+    const supabase = {
+      from: vi.fn()
+        .mockReturnValueOnce(profileQuery)
+        .mockReturnValueOnce(existingJobsQuery)
+        .mockReturnValueOnce(insertJobsQuery),
+    };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify([
+      { legal: "Credit Remote OK and link to the original posting" },
+      {
+        id: "remote-123",
+        position: "Data Analyst",
+        company: "Remote Example",
+        location: "Worldwide",
+        description: "SQL reporting and analytics",
+        url: "https://remoteok.com/remote-jobs/data-analyst-remote-123",
+        tags: ["sql", "analytics"],
+      },
+    ]), { status: 200, headers: { "content-type": "application/json" } }));
+
+    const handlers = createWorkerHandlers({
+      fetcher,
+      tavilyApiKey: "",
+      apifyApiToken: "",
+    });
+    await handlers.scrape({
+      userId,
+      operationId: "20000000-0000-4000-8000-000000000002",
+      tokenVaultRef: "30000000-0000-4000-8000-000000000003",
+      idempotencyKey: "a".repeat(64),
+      source: "public_feed",
+      searchProfileVersion: 1,
+      runKey: "remoteok-test-run",
+    }, {
+      supabase: supabase as never,
+      userId,
+      operationId: "20000000-0000-4000-8000-000000000002",
+      attempt: 1,
+      signal: new AbortController().signal,
+    });
+
+    expect(fetcher).toHaveBeenCalledWith("https://remoteok.com/api", expect.any(Object));
+    expect(insertedRows).toHaveLength(1);
+    expect(insertedRows[0]).toMatchObject({
+      user_id: userId,
+      source: "web_search",
+      source_url: "https://remoteok.com/remote-jobs/data-analyst-remote-123",
+      raw_metadata: { search_provider: "remoteok", source: "public_feed" },
+    });
+  });
+
   it("rejects malformed or over-scored AI provider output", () => {
     expect(aiAnalysisResultSchema.safeParse({
       matchScore: 101,
